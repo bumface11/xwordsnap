@@ -1,5 +1,5 @@
 /* global detectGrid, buildPuzzle, buildIpuz, gridClueNumbers, shareUrlFor, whenCvReady, recognizeClueBoxes, DEFAULT_SPLIT, splitLinePoints, splitHandlePoint, splitFromPoint */
-const APP_BUILD = 'v37 · 2026-10-26';
+const APP_BUILD = 'v42 · 2026-11-02';
 
 let detection = null;
 let photoCanvas = null;   // downscaled source image
@@ -859,33 +859,62 @@ function setCluesStatus(msg, fraction) {
   }
 }
 
+let extractAbort = null;
+
+$('cancelExtractBtn').addEventListener('click', () => {
+  if (extractAbort) extractAbort.abort();
+});
+
 $('extractCluesBtn').addEventListener('click', async () => {
   if (!clueBoxes.length) {
     setCluesStatus('Draw at least one box around the clue text first.');
     return;
   }
+  if (extractAbort) return;
+  extractAbort = new AbortController();
+  const { signal } = extractAbort;
+  $('extractCluesBtn').disabled = true;
+  $('cancelExtractBtn').hidden = false;
+  $('confirmCluesBtn').hidden = true;
+  extractedClueText = { across: {}, down: {} };
+  renderClueResults(true);
   setCluesStatus('Running OCR… 0%', 0);
   try {
-    extractedClueText = await recognizeClueBoxes(cluesPhotoCanvas, clueBoxes,     (frac, msg) => {
+    extractedClueText = await recognizeClueBoxes(cluesPhotoCanvas, clueBoxes, (frac, msg) => {
           setCluesStatus(`Running OCR… ${Math.round(frac * 100)}%${msg ? ' — ' + msg : ''}`, frac);
+    }, gridClueNumbers(detection.rows, detection.cols, detection.blackCells), {
+      signal,
+      onClues: (partial) => { extractedClueText = partial; renderClueResults(true); },
     });
     renderClueResults();
     $('confirmCluesBtn').hidden = false;
     setCluesStatus('Check the extracted clues below, then continue.');
   } catch (err) {
-    console.error('OCR failed', err);
-    setCluesStatus('⚠️ ' + errMsg(err));
+    if (err && err.name === 'AbortError') {
+      // Keep whatever was read so it can be completed by hand.
+      renderClueResults();
+      $('confirmCluesBtn').hidden = false;
+      setCluesStatus('Extraction cancelled — keeping the clues read so far.');
+    } else {
+      console.error('OCR failed', err);
+      setCluesStatus('⚠️ ' + errMsg(err));
+    }
+  } finally {
+    extractAbort = null;
+    $('extractCluesBtn').disabled = false;
+    $('cancelExtractBtn').hidden = true;
   }
 });
 
 // Lists a field for every word in the grid, plus any scanned numbers the
-// grid doesn't have, so nothing OCR found is hidden.
-function renderClueResults() {
+// grid doesn't have, so nothing OCR found is hidden. While `live` (extraction
+// still running) only the clues found so far are listed.
+function renderClueResults(live = false) {
   const wrap = $('cluesResultList');
   wrap.innerHTML = '';
   const gridNumbers = gridClueNumbers(detection.rows, detection.cols, detection.blackCells);
   for (const [dirKey, dirLabel] of [['across', 'Across'], ['down', 'Down']]) {
-    const numbers = [...new Set([...gridNumbers[dirKey], ...Object.keys(extractedClueText[dirKey])])]
+    const numbers = [...new Set([...(live ? [] : gridNumbers[dirKey]), ...Object.keys(extractedClueText[dirKey])])]
       .sort((a, b) => Number(a) - Number(b));
     if (!numbers.length) continue;
     const heading = document.createElement('h3');
@@ -895,7 +924,7 @@ function renderClueResults() {
       const row = document.createElement('div');
       row.className = 'clue-edit-row';
       const missing = !extractedClueText[dirKey][num];
-      const snippet = missing ? missingClueSnippet(dirKey, num, numbers) : null;
+      const snippet = missing && !live ? missingClueSnippet(dirKey, num, numbers) : null;
       if (snippet) {
         snippet.className = 'clue-snippet';
         wrap.appendChild(snippet);

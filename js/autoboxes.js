@@ -196,12 +196,21 @@ function trackEdge(ink, xTop, s, top, bottom, h, halfW) {
     let sum = 0, total = 0;
     for (let x = 0; x < size; x++) total += prof[x];
     for (let x = 0; x < bandW; x++) sum += prof[x];
-    let bestSum = sum, bestX = 0;
+    const sums = [sum];
     for (let x = 1; x + bandW <= size; x++) {
       sum += prof[x + bandW - 1] - prof[x - 1];
-      if (sum < bestSum || (sum === bestSum && Math.abs(x - halfW) < Math.abs(bestX - halfW))) { bestSum = sum; bestX = x; }
+      sums.push(sum);
     }
-    if (bestSum < 0.4 * bandW * total / size) {
+    // Single-digit numbers leave an empty strip left of the divider as well, so
+    // among near-empty valleys take the one closest to where the divider was.
+    const bestSum = Math.min(...sums);
+    const tol = 0.15 * bandW * total / size;
+    let bestX = 0, bestDist = Infinity;
+    sums.forEach((v, x) => {
+      const d = Math.abs(x + bandW / 2 - halfW);
+      if (v <= bestSum + tol && d < bestDist) { bestDist = d; bestX = x; }
+    });
+    if (sums[bestX] < 0.4 * bandW * total / size) {
       lastX = centre + bestX + bandW / 2 - halfW;
       lastY = yMid;
       pts.push({ y: yMid, x: lastX });
@@ -292,16 +301,26 @@ async function analyseClueLayout(canvas, report) {
   const ink = inkPoints(deskewed, hA.x0 - 6 * h, top, xEnd, deskewed.height, Math.max(6, Math.round(h)));
   if (ink.xs.length < 500) return null;
 
-  // Where the clue block ends, from rows of ink across both columns.
-  const spanRows = new Int32Array(deskewed.height);
-  for (let i = 0; i < ink.xs.length; i++) {
-    if (ink.xs[i] > hA.x0 - 3 * h && ink.xs[i] < hD.x0 + 0.95 * pitch) spanRows[ink.ys[i]]++;
-  }
-  let lastRow = Math.ceil(top), blank = 0;
-  for (let y = Math.ceil(top); y < spanRows.length; y++) {
-    if (spanRows[y] >= 5) { lastRow = y; blank = 0; } else if (++blank > 2.5 * h) break;
-  }
-  const bottomLimit = lastRow + 1;
+  // Where the clue block ends: follow the detected text lines that start at a
+  // column's left edge down from the heading until a large vertical gap.
+  // Lines elsewhere (pictures, other puzzles) are ignored because they do not
+  // line up with the column.
+  const lineEnds = (head) => {
+    const lines = raw
+      .filter((b) => (b.x1 - b.x0) >= 2 * (b.y1 - b.y0))
+      .map((b) => ({ ...fwd(b.x0, (b.y0 + b.y1) / 2), h: b.y1 - b.y0 }))
+      .filter((p) => p.x > head.x0 - 1.5 * h && p.x < head.x0 + 6 * h && p.y > top)
+      .sort((p, q) => p.y - q.y);
+    let end = Math.ceil(top), prevY = top;
+    for (const p of lines) {
+      if (p.y - prevY > 3 * h) break;
+      prevY = p.y;
+      end = Math.max(end, Math.ceil(p.y + p.h / 2));
+    }
+    return end;
+  };
+  const lastRow = Math.max(lineEnds(hA), lineEnds(hD));
+  const bottomLimit = Math.min(deskewed.height, lastRow + 1);
   if (bottomLimit - top < 8 * h) return null;
 
   const colA = measureColumn(ink, hA, h, top, bottomLimit, hD.x0 - 0.6 * h, 0);

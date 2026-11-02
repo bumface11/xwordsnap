@@ -215,6 +215,31 @@ function parseClueWords(words, splitLine) {
     .map((c) => ({ number: c.number, yc: c.yc, text: c.parts.join(' ').replace(/\s+/g, ' ').trim() }));
 }
 
+// Fixes misread clue numbers using the numbers the grid says exist. Clues come
+// in page order, so a number the grid does not have (e.g. "7" read as "1") is
+// replaced by an unclaimed expected number lying between its valid neighbours.
+// Clues that cannot be repaired are left as read.
+function repairClueNumbers(clues, expected) {
+  if (!expected || !expected.length) return clues;
+  const valid = new Set(expected.map(String));
+  const claimed = new Set();
+  const bad = clues.map((c) => {
+    if (valid.has(c.number) && !claimed.has(c.number)) { claimed.add(c.number); return false; }
+    return true;
+  });
+  const sorted = [...valid].sort((a, b) => Number(a) - Number(b));
+  return clues.map((c, i) => {
+    if (!bad[i]) return c;
+    let lo = 0, hi = Infinity;
+    for (let j = i - 1; j >= 0; j--) if (!bad[j]) { lo = Number(clues[j].number); break; }
+    for (let j = i + 1; j < clues.length; j++) if (!bad[j]) { hi = Number(clues[j].number); break; }
+    const pick = sorted.find((n) => !claimed.has(n) && Number(n) > lo && Number(n) < hi);
+    if (!pick) return c;
+    claimed.add(pick);
+    return { ...c, number: pick };
+  });
+}
+
 // Straightened box images and where each scanned clue sits in them, so the
 // review step can show the area where a missing clue should be.
 let lastClueScan = { across: [], down: [] };
@@ -265,6 +290,9 @@ function missingClueSnippet(dirKey, num, numbers) {
 // line's box centre sits lower than its start, so the start is what should be
 // compared with the clue number on the left.
 function leftInkY(canvas, b) {
+  // A tilted detection already knows where its left end sits.
+  const tilted = tiltedCorners(b);
+  if (tilted) return (tilted[0].y + tilted[3].y) / 2;
   const x0 = Math.max(0, Math.floor(b.x0));
   const y0 = Math.max(0, Math.floor(b.y0));
   const h = Math.min(canvas.height, Math.ceil(b.y1)) - y0;
@@ -297,10 +325,26 @@ function splitAtGaps(canvas, b, dividerLeft) {
   const rows = Math.max(1, Math.floor(h * 0.62));
   const data = canvas.getContext('2d').getImageData(x0, y0, w, rows).data;
   const inked = new Uint8Array(w);
+  const gray = new Uint8Array(w * rows);
+  const hist = new Uint32Array(256);
+  for (let k = 0; k < w * rows; k++) {
+    const i = k * 4;
+    const v = Math.round(data[i] * 0.3 + data[i + 1] * 0.59 + data[i + 2] * 0.11);
+    gray[k] = v;
+    hist[v]++;
+  }
+  const pct = (p) => {
+    let acc = 0;
+    for (let v = 0; v < 256; v++) { acc += hist[v]; if (acc >= p * w * rows) return v; }
+    return 255;
+  };
+  // Pale print (e.g. a faded first word) needs a threshold relative to the
+  // box's own ink and paper levels rather than a fixed one.
+  const dark = pct(0.03), paper = pct(0.85);
+  const thr = Math.max(110, Math.min(170, dark + 0.5 * (paper - dark)));
   for (let y = 0; y < rows; y++) {
     for (let x = 0; x < w; x++) {
-      const i = (y * w + x) * 4;
-      if (data[i] * 0.3 + data[i + 1] * 0.59 + data[i + 2] * 0.11 < 110) inked[x] = 1;
+      if (gray[y * w + x] < thr) inked[x] = 1;
     }
   }
   const pieces = [];
@@ -326,14 +370,19 @@ function splitAtGaps(canvas, b, dividerLeft) {
   }
   if (start < 0) return { pieces: [], gapAfter: false };
   pieces.push({ x0: x0 + start, x1: x0 + lastInk + 1, gapBefore });
-  return { pieces, gapAfter: w - 1 - lastInk > minGap };
+  const gapAfter = w - 1 - lastInk > minGap;
+  // Faint ink (e.g. a pale first letter) can fall under the threshold, so only
+  // trim the line ends when a real blank was found there.
+  if (!pieces[0].gapBefore) pieces[0].x0 = Math.min(pieces[0].x0, Math.max(b.x0, x0));
+  if (!gapAfter) pieces[pieces.length - 1].x1 = Math.max(pieces[pieces.length - 1].x1, x1);
+  return { pieces, gapAfter };
 }
 
 // Detects text lines with PP-OCR and recognizes them. Any line crossing the
 // number/clue divider is cut there so numbers and clue text are read apart.
 // Clue text lines are also cut at long blanks (fill-in gaps) and the gap is
 // written as ____ in the transcription.
-async function ocrWords(canvas, splitLine, report) {
+async function ocrWords(canvas, splitLine, report, onWords) {
   const { top, bottom } = splitLine;
   await report(0, 'finding text lines');
   const dy = bottom.y - top.y;
@@ -342,12 +391,16 @@ async function ocrWords(canvas, splitLine, report) {
   for (const b of await detectTextBoxes(canvas)) {
     const dx = dividerX((b.y0 + b.y1) / 2);
     const minW = (b.y1 - b.y0) * 0.5;
-    if (b.x0 < dx - minW && b.x1 > dx + minW) {
+    // Detected boxes are padded and sometimes tall, so a line that starts with a
+    // clue number may only poke slightly past the divider.
+    if (b.x0 < dx - 3 && b.x1 > dx + minW) {
       parts.push({ ...b, x1: dx }, { ...b, x0: dx });
     } else {
       parts.push(b);
     }
   }
+  // Read top to bottom so clues can be shown as they are found.
+  parts.sort((a, b) => (a.y0 + a.y1) - (b.y0 + b.y1) || a.x0 - b.x0);
   const words = [];
   for (let i = 0; i < parts.length; i++) {
     const b = parts[i];
@@ -367,7 +420,10 @@ async function ocrWords(canvas, splitLine, report) {
       if (out.length && gapAfter && out[out.length - 1] !== '____') out.push('____');
       text = out.join(' ');
     }
-    if (text) words.push({ text, x0: b.x0, y0: b.y0, x1: b.x1, y1: b.y1, yl: leftInkY(canvas, b) });
+    if (text) {
+      words.push({ text, x0: b.x0, y0: b.y0, x1: b.x1, y1: b.y1, yl: leftInkY(canvas, b) });
+      if (onWords) onWords(words);
+    }
   }
   return words;
 }
@@ -385,39 +441,113 @@ function wordsToText(words) {
   return lines.map((l) => l.words.sort((a, b) => a.x0 - b.x0).map((w) => w.text).join(' ')).join('\n');
 }
 
+// Residual tilt of the text lines in an upright crop (radians, dy/dx slope).
+// Shears the ink so rows are flat and keeps the slope whose row histogram is
+// sharpest; whole-page deskew leaves a little tilt that varies per column.
+function estimateTextSlope(canvas) {
+  const ink = inkPoints(canvas, 0, 0, canvas.width, canvas.height, 12);
+  const step = Math.max(1, Math.floor(ink.xs.length / 150000));
+  const rows = Math.ceil(canvas.height + canvas.width * 0.1) + 2;
+  const offset = Math.ceil(canvas.width * 0.05) + 1;
+  let best = { slope: 0, score: -1 };
+  const scoreAt = (t) => {
+    const hist = new Float64Array(Math.ceil(rows / 2) + 2);
+    for (let i = 0; i < ink.xs.length; i += step) {
+      hist[((ink.ys[i] - t * ink.xs[i] + offset) / 2) | 0]++;
+    }
+    let s = 0;
+    for (const v of hist) s += v * v;
+    return s;
+  };
+  for (let t = -0.05; t <= 0.05001; t += 0.002) {
+    const s = scoreAt(t);
+    if (s > best.score) best = { slope: t, score: s };
+  }
+  // Ignore tiny angles and keep the flat default when nothing stands out.
+  return Math.abs(best.slope) < 0.004 ? 0 : best.slope;
+}
+
+// Levels the text lines of a warped crop, carrying the divider line along.
+function deskewWarped(canvas, splitLine) {
+  const slope = estimateTextSlope(canvas);
+  if (!slope) return { canvas, splitLine, slope: 0 };
+  const theta = Math.atan(slope);
+  const padY = Math.ceil(canvas.width * Math.abs(Math.sin(theta))) + 2;
+  const out = document.createElement('canvas');
+  out.width = canvas.width;
+  out.height = canvas.height + 2 * padY;
+  const ctx = out.getContext('2d');
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, out.width, out.height);
+  ctx.translate(out.width / 2, out.height / 2);
+  ctx.rotate(-theta);
+  ctx.drawImage(canvas, -canvas.width / 2, -canvas.height / 2);
+  const cos = Math.cos(-theta), sin = Math.sin(-theta);
+  const move = (p) => {
+    const dx = p.x - canvas.width / 2, dy = p.y - canvas.height / 2;
+    return { x: dx * cos - dy * sin + out.width / 2, y: dx * sin + dy * cos + out.height / 2 };
+  };
+  return { canvas: out, splitLine: { top: move(splitLine.top), bottom: move(splitLine.bottom) }, slope };
+}
+
 // Runs OCR on each box (in the order given) and merges the parsed clues into
 // { across: {number: text}, down: {number: text} }, keyed by the box's
 // user-assigned direction. `sourceCanvas` is the raw (unprocessed) clue
 // photo — each box's quad is perspective-corrected and enhanced individually.
-async function recognizeClueBoxes(sourceCanvas, boxes, onProgress) {
+// `options.signal` (AbortSignal) cancels the run, rejecting with an AbortError.
+// `options.onClues(result)` is called whenever more clues have been parsed,
+// with the same { across, down } shape as the final result.
+async function recognizeClueBoxes(sourceCanvas, boxes, onProgress, expected = null, options = {}) {
+  const { signal, onClues } = options;
   const acrossText = {};
   const downText = {};
+  const throwIfAborted = () => {
+    if (signal && signal.aborted) throw new DOMException('Extraction cancelled', 'AbortError');
+  };
+  const parse = (words, splitLine, direction) => {
+    let clues = parseClueWords(words, splitLine);
+    // Nothing found left of the divider — fall back to matching numbers in the plain text.
+    if (!clues.length) clues = parseClueLines(wordsToText(words));
+    return repairClueNumbers(clues, expected && expected[direction]);
+  };
   const scan = { across: [], down: [] };
   lastClueScan = scan;
   // The WASM work blocks the main thread, so yield after each report to let
   // the status text actually paint.
   const tick = () => new Promise((r) => setTimeout(r, 0));
   const emit = async (frac, msg) => {
+    throwIfAborted();
     if (onProgress) onProgress(frac, msg);
     await tick();
+    throwIfAborted();
   };
   await emit(0, 'loading OCR models (first run is slower)');
   await getOcrEngine();
+  throwIfAborted();
   for (let i = 0; i < boxes.length; i++) {
     const box = boxes[i];
     const label = `box ${i + 1} of ${boxes.length}`;
     const at = (f) => (i + f) / boxes.length;
     await emit(at(0), `${label}: straightening and enhancing`);
-    const { canvas, splitLine } = await warpAndEnhanceQuad(
+    const warpedBox = await warpAndEnhanceQuad(
       sourceCanvas, box.corners, box.split ?? DEFAULT_SPLIT);
+    const { canvas, splitLine } = deskewWarped(warpedBox.canvas, warpedBox.splitLine);
+    const direction = box.direction === 'down' ? 'down' : 'across';
+    const bucket = direction === 'down' ? downText : acrossText;
+    // Clues from this box so far; replaced wholesale as more lines are read.
+    let shown = [];
+    const publish = (clues) => {
+      for (const { number } of shown) delete bucket[number];
+      for (const { number, text } of clues) bucket[number] = text;
+      shown = clues;
+      if (onClues) onClues({ across: { ...acrossText }, down: { ...downText } });
+    };
     const words = await ocrWords(canvas, splitLine,
-      (f, msg) => emit(at(0.1 + 0.9 * f), `${label}: ${msg}`));
+      (f, msg) => emit(at(0.1 + 0.9 * f), `${label}: ${msg}`),
+      onClues ? (partial) => publish(parse(partial, splitLine, direction)) : null);
     await emit(at(0.98), `${label}: parsing clues`);
-    const bucket = box.direction === 'down' ? downText : acrossText;
-    let clues = parseClueWords(words, splitLine);
-    // Nothing found left of the divider — fall back to matching numbers in the plain text.
-    if (!clues.length) clues = parseClueLines(wordsToText(words));
-    for (const { number, text } of clues) bucket[number] = text;
+    const clues = parse(words, splitLine, direction);
+    publish(clues);
     const hs = words.map((w) => w.y1 - w.y0).sort((x, y) => x - y);
     const ys = {};
     for (const c of clues) if (c.yc !== undefined) ys[c.number] = c.yc;

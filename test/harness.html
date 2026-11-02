@@ -1,0 +1,48 @@
+<!doctype html>
+<meta charset="utf-8">
+<base href="../">
+<title>xwordsnap test harness</title>
+<script src="lib/ort.wasm.min.js"></script>
+<script src="js/detect.js"></script>
+<script src="js/puzzle.js"></script>
+<script src="js/ocr.js"></script>
+<script src="js/clues.js"></script>
+<script src="js/autoboxes.js"></script>
+<script>
+// Mirrors the app's loaders: grid photos are downscaled to 1200px wide, clue photos to 2400px.
+async function loadCanvas(url, maxWidth) {
+  const img = new Image();
+  img.src = url;
+  await img.decode();
+  const scale = Math.min(1, maxWidth / img.naturalWidth);
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(img.naturalWidth * scale);
+  canvas.height = Math.round(img.naturalHeight * scale);
+  canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+  return canvas;
+}
+
+// Runs the same steps as the app's automatic path: detect grid, auto-detect
+// clue boxes, OCR them. Returns plain JSON.
+window.runPair = async (gridUrl, cluesUrl) => {
+  const out = { timings: {} };
+  let t = performance.now();
+  const lap = (k) => { out.timings[k] = Math.round(performance.now() - t); t = performance.now(); };
+
+  const grid = await detectGrid(await loadCanvas(gridUrl, 1200));
+  lap('grid');
+  out.grid = { rows: grid.rows, cols: grid.cols };
+  out.expected = gridClueNumbers(grid.rows, grid.cols, grid.blackCells);
+
+  const photo = await loadCanvas(cluesUrl, 2400);
+  const auto = await autoDetectClueBoxes(photo, async () => {});
+  lap('autoBoxes');
+  if (!auto) { out.boxes = null; return out; }
+  out.boxes = auto.boxes.length;
+
+  out.clues = await recognizeClueBoxes(auto.canvas, auto.boxes, null, out.expected);
+  lap('ocr');
+  return out;
+};
+window.harnessReady = true;
+</script>

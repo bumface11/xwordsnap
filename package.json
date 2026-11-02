@@ -6,11 +6,15 @@
   "scripts": {
     "postinstall": "node scripts/vendor.js",
     "vendor": "node scripts/vendor.js",
-    "start": "node scripts/serve.js"
+    "start": "node scripts/serve.js",
+    "test:clues": "node scripts/test-clues.js"
   },
   "dependencies": {
     "@techstark/opencv-js": "5.0.0-release.1",
     "html5-crossword-solver": "github:bumface11/html5-crossword-solver#ca6671451f452b9b069eee46da3eab851a03de7d",
     "onnxruntime-web": "^1.30.0"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.64.1"
   }
 }

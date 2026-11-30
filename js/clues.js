@@ -260,15 +260,18 @@ function repairClueEnumeration(text, slotLength) {
   if (!Number.isInteger(slotLength) || slotLength < 1) return text;
   const match = text.match(/(^|\s)(\(?\s*\d+(?:[\s,]+\d+)*\s*\)?)([.,]?)\s*$/);
   if (!match) return text;
+  const prefix = text.slice(0, match.index);
+  if (!match[2].trimStart().startsWith('(') && /\b(?:see|with|and)\s*$/i.test(prefix)) return text;
   const groups = match[2].match(/\d+/g);
   let numbers = groups.map(Number);
   const sum = (values) => values.reduce((total, value) => total + value, 0);
-  if (groups.length === 1 && sum(numbers) !== slotLength) {
+  const complete = /^\(\s*\d+(?:\s*,\s*\d+)*\s*\)$/.test(match[2].trim());
+  if (!complete && groups.length === 1 && sum(numbers) !== slotLength) {
     numbers = groups[0].split('').map(Number);
   }
   if (groups.some((group) => group.startsWith('0')) ||
       numbers.some((number) => number < 1) || sum(numbers) !== slotLength) return text;
-  return text.slice(0, match.index) + match[1] + `(${numbers.join(',')})` + match[3];
+  return prefix + match[1] + `(${numbers.join(',')})` + match[3];
 }
 
 // Straightened box images and where each scanned clue sits in them, so the

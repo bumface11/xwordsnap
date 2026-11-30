@@ -333,7 +333,8 @@ const types = {
         ['Example 1,5)', 6], ['Example (1,5).', 6], ['Example 15', 15],
         ['Example (3,12)', 15], ['Example 1 5', 7], ['Example 1,05', 6],
         ['Example (3-4)', 7], ['Example 15', undefined], ['Example', 6],
-        ['2024 was the year 5', 5],
+        ['2024 was the year 5', 5], ['Example (15)', 6], ['See 5', 5],
+        ['With 12', 12], ['See (5', 5],
       ].map(([text, length]) => repairClueEnumeration(text, length));
       window.getOcrEngine = async () => ({});
       window.warpAndEnhanceQuad = async (canvas) => ({
@@ -370,6 +371,7 @@ const types = {
       'Example (1,5)', 'Example (1,5).', 'Example (15)',
       'Example (3,12)', 'Example 1 5', 'Example 1,05',
       'Example (3-4)', 'Example 15', 'Example', '2024 was the year (5)',
+      'Example (15)', 'See 5', 'With 12', 'See (5)',
     ]);
     assert.deepEqual(enumeration.result.across, { 1: 'Example (1,3)', 4: 'Other (2)' });
     assert.deepEqual(enumeration.partial[0], enumeration.result);

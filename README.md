@@ -3,7 +3,7 @@ Mobile PWA: photograph an empty crossword grid, detect cells (no AI/OCR), and op
 
 Choose or photograph both the grid and clues, then select **Start scan**. The
 grid is detected automatically. Rotate the clue photo upright if necessary,
-then tap the first Across and Down clue numbers; the app detects the boxes and
+then touch and hold the first Across and Down clue numbers (a zoomed loupe helps position each marker; drag to reposition) and confirm; the app detects the boxes and
 starts OCR. A pinned panel shows progress, cancellation and relevant choices.
 Recognized clue text is highlighted approximately on the photo as scanning
 proceeds; the highlight does not guarantee that the text was read correctly.

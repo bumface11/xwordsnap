@@ -92,7 +92,7 @@ function beginGuidedSelection() {
   setScanPhase('select');
   clueStarts = {};
   $('autoBoxesBtn').textContent = 'Cancel detection';
-  setCluesStatus('Check the clue photo is upright, then tap the first Across clue number.');
+  setCluesStatus('Check the clue photo is upright, then touch the first Across clue number.');
   drawCluesCanvas();
   $('clues').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
@@ -574,7 +574,7 @@ $('autoBoxesBtn').addEventListener('click', () => {
   }
   clueStarts = {};
   $('autoBoxesBtn').textContent = 'Cancel detection';
-  setCluesStatus('Rotate the photo upright, then tap the first Across clue number.');
+  setCluesStatus('Rotate the photo upright, then touch the first Across clue number.');
   drawCluesCanvas();
 });
 
@@ -644,6 +644,7 @@ function drawCluesCanvas() {
   canvas.width = cluesPhotoCanvas.width;
   canvas.height = cluesPhotoCanvas.height;
   renderCluesScene(canvas.getContext('2d'), true);
+  $('confirmStartsBtn').hidden = !(clueStarts && clueStarts.across && clueStarts.down);
 }
 
 // Draws the photo + box outlines (and optionally selection handles) onto any
@@ -665,12 +666,23 @@ function renderCluesScene(ctx, includeHandles) {
     drawBoxOutline(ctx, box.corners, box.direction, i + 1, box.split);
     if (includeHandles && i === selectedBoxIndex) drawHandles(ctx, box.corners, box.split);
   });
-  if (clueStarts && clueStarts.across) {
-    const p = clueStarts.across;
-    ctx.fillStyle = '#2f6fed';
-    ctx.beginPath();
-    ctx.arc(p.x, p.y, Math.max(5, ctx.canvas.width / 200), 0, Math.PI * 2);
-    ctx.fill();
+  if (clueStarts && includeHandles) {
+    for (const [key, color] of [['across', '#2f6fed'], ['down', '#e0a52f']]) {
+      const p = clueStarts[key];
+      if (!p) continue;
+      const r = Math.max(8, ctx.canvas.width / 120);
+      ctx.save();
+      ctx.strokeStyle = color;
+      ctx.lineWidth = Math.max(2, r / 4);
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+      ctx.moveTo(p.x - r * 1.6, p.y); ctx.lineTo(p.x - r * 0.4, p.y);
+      ctx.moveTo(p.x + r * 0.4, p.y); ctx.lineTo(p.x + r * 1.6, p.y);
+      ctx.moveTo(p.x, p.y - r * 1.6); ctx.lineTo(p.x, p.y - r * 0.4);
+      ctx.moveTo(p.x, p.y + r * 0.4); ctx.lineTo(p.x, p.y + r * 1.6);
+      ctx.stroke();
+      ctx.restore();
+    }
   }
   if (clueBoxDragStart && clueBoxDragStart.rect) {
     drawBoxOutline(ctx, cornerPoints(clueBoxDragStart.rect), 'across', clueBoxes.length + 1);
@@ -795,6 +807,7 @@ let magnifierEl = null;
 let magnifierSourceCanvas = null;   // offscreen scene render without handles
 const MAGNIFIER_SIZE = 160;
 const MAGNIFIER_ZOOM = 1.2;
+const START_LOUPE_ZOOM = 3;
 const MAGNIFIER_OFFSET = 90; // px between the finger and the loupe center
 
 function ensureMagnifier() {
@@ -822,10 +835,10 @@ function ensureMagnifier() {
 
 // canvasPoint: the drag point in cluesCanvas pixel space (for the zoomed crop).
 // clientX/clientY: the pointer's viewport position (for placing the loupe).
-function updateMagnifier(canvasPoint, clientX, clientY) {
+function updateMagnifier(canvasPoint, clientX, clientY, zoom = MAGNIFIER_ZOOM) {
   const canvas = $('cluesCanvas');
   const mag = ensureMagnifier();
-  const srcSize = MAGNIFIER_SIZE / MAGNIFIER_ZOOM;
+  const srcSize = MAGNIFIER_SIZE / zoom;
   const sx = Math.min(Math.max(canvasPoint.x - srcSize / 2, 0), Math.max(canvas.width - srcSize, 0));
   const sy = Math.min(Math.max(canvasPoint.y - srcSize / 2, 0), Math.max(canvas.height - srcSize, 0));
 
@@ -846,8 +859,8 @@ function updateMagnifier(canvasPoint, clientX, clientY) {
   ctx.restore();
 
   // Crosshair at the exact handle position within the zoomed crop.
-  const relX = (canvasPoint.x - sx) * MAGNIFIER_ZOOM;
-  const relY = (canvasPoint.y - sy) * MAGNIFIER_ZOOM;
+  const relX = (canvasPoint.x - sx) * zoom;
+  const relY = (canvasPoint.y - sy) * zoom;
   ctx.strokeStyle = '#e0442f';
   ctx.lineWidth = 1.5;
   ctx.beginPath();
@@ -964,7 +977,24 @@ $('cluesCanvas').addEventListener('pointerdown', (e) => {
   const p = cluesCanvasPoint(e);
 
   if (clueStarts) {
-    clueStartPointer = { id: e.pointerId, x: e.clientX, y: e.clientY };
+    // Grab the nearest existing marker if the touch is close, otherwise
+    // place the next missing one (or move the nearest when both exist).
+    const rect = canvas.getBoundingClientRect();
+    const toCss = rect.width / canvas.width;
+    const near = ['across', 'down'].filter((k) => clueStarts[k])
+      .map((k) => ({ k, d: Math.hypot(clueStarts[k].x - p.x, clueStarts[k].y - p.y) * toCss }))
+      .sort((a, b) => a.d - b.d)[0];
+    let key, dx = 0, dy = 0;
+    if (near && near.d < 36) {
+      key = near.k;
+      dx = clueStarts[key].x - p.x; dy = clueStarts[key].y - p.y;
+    } else if (!clueStarts.across) key = 'across';
+    else if (!clueStarts.down) key = 'down';
+    else key = near.k;
+    clueStartPointer = { id: e.pointerId, key, dx, dy };
+    clueStarts[key] = { x: p.x + dx, y: p.y + dy };
+    drawCluesCanvas();
+    updateMagnifier(clueStarts[key], e.clientX, e.clientY, START_LOUPE_ZOOM);
     return;
   }
 
@@ -1009,6 +1039,17 @@ $('cluesCanvas').addEventListener('pointermove', (e) => {
   }
   const p = cluesCanvasPoint(e);
 
+  if (clueStarts && clueStartPointer && clueStartPointer.id === e.pointerId) {
+    const sp = clueStartPointer;
+    clueStarts[sp.key] = {
+      x: Math.min(Math.max(p.x + sp.dx, 0), $('cluesCanvas').width),
+      y: Math.min(Math.max(p.y + sp.dy, 0), $('cluesCanvas').height),
+    };
+    drawCluesCanvas();
+    updateMagnifier(clueStarts[sp.key], e.clientX, e.clientY, START_LOUPE_ZOOM);
+    return;
+  }
+
   if (splitDrag) {
     clearClueMarks();
     const box = clueBoxes[splitDrag.index];
@@ -1043,22 +1084,13 @@ $('cluesCanvas').addEventListener('pointermove', (e) => {
 $('cluesCanvas').addEventListener('pointerup', (e) => {
   if (endCluesPointer(e)) return;
   if (clueStarts && clueStartPointer && clueStartPointer.id === e.pointerId) {
-    const moved = Math.hypot(e.clientX - clueStartPointer.x, e.clientY - clueStartPointer.y);
     clueStartPointer = null;
-    if (moved > 15) {
-      setCluesStatus('Tap the first clue number; use two fingers to zoom or pan.');
-      return;
-    }
-    const p = cluesCanvasPoint(e);
-    if (!clueStarts.across) {
-      clueStarts.across = p;
-      setCluesStatus('Now tap the first Down clue number.');
-      drawCluesCanvas();
-    } else if (p.x <= clueStarts.across.x) {
-      setCluesStatus('Tap the first Down clue number to the right of Across.');
-    } else {
-      detectGuidedColumns({ across: clueStarts.across, down: p });
-    }
+    hideMagnifier();
+    drawCluesCanvas();
+    if (!clueStarts.down) setCluesStatus(clueStarts.across
+      ? 'Now touch the first Down clue number. Drag a marker to adjust it.'
+      : 'Touch the first Across clue number.');
+    else setCluesStatus('Drag either marker to adjust, then tap “Confirm positions”.');
     return;
   }
   if (splitDrag) {
@@ -1093,6 +1125,15 @@ $('cluesCanvas').addEventListener('pointerup', (e) => {
   clueBoxDragStart = null;
   clueStartPointer = null;
   drawCluesCanvas();
+});
+
+$('confirmStartsBtn').addEventListener('click', () => {
+  if (!clueStarts || !clueStarts.across || !clueStarts.down) return;
+  if (clueStarts.down.x <= clueStarts.across.x) {
+    setCluesStatus('The first Down clue number must be to the right of the Across one.');
+    return;
+  }
+  detectGuidedColumns({ across: clueStarts.across, down: clueStarts.down });
 });
 
 $('cluesCanvas').addEventListener('pointercancel', (e) => {

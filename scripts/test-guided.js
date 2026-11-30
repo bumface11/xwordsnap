@@ -234,8 +234,37 @@ const types = {
     assert.ok(await touchPage.evaluate(() => window.scrollY) > textScrollBefore);
     assert.deepEqual(await starts(), beforePan);
     assert.deepEqual(touchErrors, []);
+
+    const layoutPage = await touchContext.newPage();
+    await layoutPage.goto(`http://127.0.0.1:${server.address().port}/`);
+    await layoutPage.evaluate(() => {
+      document.getElementById('clues').hidden = false;
+      document.getElementById('scanPanel').hidden = false;
+      for (const id of ['scanConfirmStartsBtn', 'scanRotateBtn', 'scanManualBtn', 'scanReviewGridBtn',
+        'scanSkipBtn', 'scanActionBtn', 'scanCancelBtn', 'clueMarkerControls', 'undoMarkerBtn',
+        'confirmStartsBtn', 'cancelExtractBtn', 'confirmCluesBtn']) {
+        document.getElementById(id).hidden = false;
+      }
+      document.getElementById('cluesBoxList').innerHTML =
+        '<div class="clue-box-row"><span>Box 1</span><select><option>Across</option></select><button>Remove</button></div>';
+      document.getElementById('cluesResultList').innerHTML =
+        '<div class="clue-edit-row"><span>123</span><textarea>Scanned clue</textarea></div>';
+    });
+    for (const width of [280, 320, 360, 390, 560]) {
+      await layoutPage.setViewportSize({ width, height: 700 });
+      const layout = await layoutPage.evaluate(() => {
+        const railLeft = document.querySelector('.clues-scroll-rail').getBoundingClientRect().left;
+        const overlaps = [...document.querySelectorAll('#app button, #app input:not([type=file]), #app textarea, #app select, #app .scan-btn')]
+          .filter(el => el.getClientRects().length && el.getBoundingClientRect().right > railLeft + 0.5)
+          .map(el => el.id || el.textContent.trim());
+        return { railLeft, overlaps, scrollWidth: document.documentElement.scrollWidth };
+      });
+      assert.deepEqual(layout.overlaps, [], `Controls overlap the rail at ${width}px`);
+      assert.ok(layout.scrollWidth <= width, `Page overflows horizontally at ${width}px`);
+    }
+    await layoutPage.close();
     await touchContext.close();
-    console.log('PASS touch interruption, marker undo, image pan and page scrolling');
+    console.log('PASS touch interaction, page scrolling and narrow-screen control layout');
 
     await page.reload();
     assert.equal(await page.locator('#camera').getAttribute('capture'), 'environment');

@@ -7,7 +7,8 @@
     "postinstall": "node scripts/vendor.js",
     "vendor": "node scripts/vendor.js",
     "start": "node scripts/serve.js",
-    "test:clues": "node scripts/test-clues.js"
+    "test:clues": "node scripts/test-clues.js",
+    "test:guided": "node scripts/test-guided.js"
   },
   "dependencies": {
     "@techstark/opencv-js": "5.0.0-release.1",

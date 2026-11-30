@@ -14,6 +14,18 @@
   <main id="app">
     <h1>Scan a Crossword</h1>
 
+    <aside id="scanPanel" class="scan-panel" hidden aria-label="Scan progress">
+      <p id="scanStatus" role="status"></p>
+      <progress id="scanProgress" max="1" hidden></progress>
+      <div class="scan-actions">
+        <button id="scanRotateBtn" class="secondary" hidden>Rotate clues</button>
+        <button id="scanManualBtn" class="secondary" hidden>Draw boxes instead</button>
+        <button id="scanActionBtn" hidden></button>
+        <button id="scanCancelBtn" class="secondary" hidden>Cancel scan</button>
+      </div>
+    </aside>
+
+    <h2>1. Choose a grid photo</h2>
     <div class="btn-row">
       <label class="scan-btn">
         📷 Photo of the grid
@@ -24,7 +36,23 @@
         <input id="galleryInput" type="file" accept="image/*" hidden>
       </label>
     </div>
-
+    <p id="gridPhotoName" class="hint">No grid photo selected.</p>
+    <h2>2. Choose a clues photo</h2>
+    <div class="btn-row">
+      <label class="scan-btn">
+        📷 Photo of the clues
+        <input id="cluesCamera" type="file" accept="image/*" capture="environment" hidden>
+      </label>
+      <label class="scan-btn secondary">
+        🖼 From gallery
+        <input id="cluesGallery" type="file" accept="image/*" hidden>
+      </label>
+    </div>
+    <p id="cluesPhotoName" class="hint">No clues photo selected.</p>
+    <div class="btn-row">
+      <button id="startScanBtn" disabled>Start scan</button>
+      <button id="manualGridBtn" class="secondary" disabled>Manual grid setup</button>
+    </div>
     <button id="sampleBtn" class="secondary">🧪 Test with a sample grid</button>
 
     <img id="photo" hidden>
@@ -51,24 +79,14 @@
 
     <section id="clues" class="step" hidden>
       <h2><span class="step-num">3</span> Scan the clues</h2>
-      <div class="btn-row">
-        <label class="scan-btn">
-          📷 Photo of the clues
-          <input id="cluesCamera" type="file" accept="image/*" capture="environment" hidden>
-        </label>
-        <label class="scan-btn secondary">
-          🖼 From gallery
-          <input id="cluesGallery" type="file" accept="image/*" hidden>
-        </label>
-      </div>
       <div id="cluesViewport"><canvas id="cluesCanvas"></canvas></div>
       <div class="btn-row">
-        <button id="autoBoxesBtn" title="Find the Across and Down columns and the number column automatically">Auto-detect columns</button>
+        <button id="autoBoxesBtn" title="Select the first clue number in each column">Detect columns</button>
         <button id="cluesRotateBtn" class="secondary" title="Rotate the photo so the clue text reads upright">⟲ Rotate</button>
         <button id="undoBoxBtn" class="secondary">Undo last box</button>
         <button id="cluesZoomResetBtn" class="secondary">Reset zoom</button>
       </div>
-      <p class="hint">Tap “Auto-detect columns” to find the Across and Down blocks and their number columns, then adjust if needed. Pinch to zoom and drag with two fingers to pan. Or drag with one finger to draw a box around each column of clue text, then drag its corner handles to trace any skew — each box is straightened and enhanced individually before OCR. Drag the red dashed line (or its handle) so only the clue numbers are to its left; each number there starts a new clue. Choose its direction, then extract. Draw more boxes for more columns.</p>
+      <p class="hint">Rotate the photo so the clue text is upright. Tap “Detect columns”, then tap the first Across clue number and the first Down clue number. Check and adjust the resulting boxes and number dividers. Pinch to zoom and drag with two fingers to pan. Alternatively, drag with one finger to draw a box around each column of clue text, then drag its corner handles to trace any skew — each box is straightened and enhanced individually before OCR. Drag the red dashed line (or its handle) so only the clue numbers are to its left; each number there starts a new clue. Choose its direction, then extract. Draw more boxes for more columns.</p>
       <div id="cluesBoxList"></div>
       <div class="btn-row">
         <button id="extractCluesBtn">Extract clues (OCR)</button>

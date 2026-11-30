@@ -22,6 +22,23 @@ body {
 h1 { font-size: 1.4rem; margin: 0.5rem 0 0; }
 h2 { font-size: 1.1rem; margin: 0; }
 
+.scan-panel {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  padding: 0.65rem;
+  border: 1px solid #536a9d;
+  border-radius: 10px;
+  background: #202b40;
+  box-shadow: 0 3px 12px #0009;
+}
+.scan-panel[hidden] { display: none; }
+.scan-panel p { margin: 0 0 0.5rem; }
+.scan-panel progress { width: 100%; }
+.scan-panel progress[hidden], .scan-actions button[hidden] { display: none; }
+.scan-actions { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+.scan-actions button { padding: 0.5rem 0.65rem; font-size: 0.85rem; }
+
 .scan-btn {
   display: block;
   text-align: center;
@@ -35,6 +52,7 @@ h2 { font-size: 1.1rem; margin: 0; }
   user-select: none;
 }
 .scan-btn:active { background: #2457bd; }
+.scan-btn:has(input:disabled) { opacity: 0.5; cursor: default; }
 
 #photo {
   width: 100%;

@@ -22,9 +22,9 @@ async function loadCanvas(url, maxWidth) {
   return canvas;
 }
 
-// Runs the same steps as the app's automatic path: detect grid, auto-detect
-// clue boxes, OCR them. Returns plain JSON.
-window.runPair = async (gridUrl, cluesUrl) => {
+// Runs grid detection, guided clue-box detection and OCR. Points are fractions
+// of the upright clue image, as selected by a user.
+window.runPair = async (gridUrl, cluesUrl, points, maskHeadings = false) => {
   const out = { timings: {} };
   let t = performance.now();
   const lap = (k) => { out.timings[k] = Math.round(performance.now() - t); t = performance.now(); };
@@ -35,10 +35,23 @@ window.runPair = async (gridUrl, cluesUrl) => {
   out.expected = gridClueNumbers(grid.rows, grid.cols, grid.blackCells);
 
   const photo = await loadCanvas(cluesUrl, 2400);
-  const auto = await autoDetectClueBoxes(photo, async () => {});
+  const starts = {
+    across: { x: points.across[0] * photo.width, y: points.across[1] * photo.height },
+    down: { x: points.down[0] * photo.width, y: points.down[1] * photo.height },
+  };
+  if (maskHeadings) {
+    const ctx = photo.getContext('2d');
+    ctx.fillStyle = 'white';
+    for (const p of [starts.across, starts.down]) {
+      ctx.fillRect(p.x - 0.01 * photo.width, p.y - 0.04 * photo.height,
+        0.11 * photo.width, 0.028 * photo.height);
+    }
+  }
+  const auto = await autoDetectClueBoxes(photo, starts, async () => {});
   lap('autoBoxes');
   if (!auto) { out.boxes = null; return out; }
   out.boxes = auto.boxes.length;
+  out.geometry = auto.boxes;
 
   out.clues = await recognizeClueBoxes(auto.canvas, auto.boxes, null, out.expected);
   lap('ocr');

@@ -1,8 +1,8 @@
-// Test harness: runs the automatic detection path (grid detection, auto clue
+// Test harness: runs the guided detection path (grid detection, guided clue
 // boxes, clue OCR) on every grid/clue photo pair in a folder, in headless
 // Edge/Chrome, and reports how many expected clue numbers were found.
 //
-//   npm run test:clues [-- --dir <folder>] [--only <datestamp>] [--sizes 15,21] [--json <file>] [--verbose]
+//   npm run test:clues [-- --dir <folder>] [--points <json>] [--only <datestamp>] [--sizes 15,21] [--json <file>] [--verbose] [--mask-headings]
 //
 // Photos are paired by the YYYYMMDD datestamp in the filename: the earliest
 // photo of a day is the grid, the latest is the clues. Days with fewer than
@@ -19,6 +19,16 @@ const dir = path.resolve(opt('dir', path.join(process.env.USERPROFILE || '', 'Pi
 const only = opt('only', null);
 const jsonOut = opt('json', null);
 const verbose = args.includes('--verbose');
+// Manually selected first clue-number positions as fractions of the upright
+// image. Additional photo sets can supply a JSON object keyed by clue filename.
+const defaultPoints = {
+  '20260913_102121.jpg': { across: [182 / 1200, 381 / 1200], down: [625 / 1200, 368 / 1200] },
+  '20261004_091051.jpg': { across: [231 / 1200, 391 / 1200], down: [675 / 1200, 397 / 1200] },
+  '20261025_101902.jpg': { across: [84 / 900, 403 / 1200], down: [490 / 900, 395 / 1200] },
+  '20261101_102449.jpg': { across: [37 / 900, 312 / 1200], down: [474 / 900, 312 / 1200] },
+};
+const pointsFile = opt('points', null);
+const points = pointsFile ? JSON.parse(fs.readFileSync(pointsFile, 'utf8')) : defaultPoints;
 // Standard crossword sizes; a detected grid of any other size is a grid-detection
 // failure, so the pair is skipped rather than scored against wrong numbers.
 const sizes = String(opt('sizes', '15,21')).split(',').map(Number);
@@ -86,14 +96,20 @@ function score(res) {
   let skipped = 0;
 
   for (const p of pairs) {
+    if (!points[p.clues]) {
+      skipped++;
+      console.log(`SKIP ${p.day}: no first-clue points for ${p.clues} (supply --points)`);
+      results.push({ ...p, skipped: true, reason: 'missing points' });
+      continue;
+    }
     const page = await browser.newPage();
     page.on('pageerror', (e) => console.log('  [page error]', e.message));
     await page.goto(`${base}/test/harness.html`);
     await page.waitForFunction(() => window.harnessReady);
     const label = `${p.day}  grid=${p.grid}  clues=${p.clues}${p.extra ? `  (+${p.extra} ignored)` : ''}`;
     try {
-      const res = await page.evaluate(([g, c]) => window.runPair(g, c),
-        [`${base}/__photos/${p.grid}`, `${base}/__photos/${p.clues}`]);
+      const res = await page.evaluate(([g, c, starts, mask]) => window.runPair(g, c, starts, mask),
+        [`${base}/__photos/${p.grid}`, `${base}/__photos/${p.clues}`, points[p.clues], args.includes('--mask-headings')]);
       if (res.grid.rows !== res.grid.cols || !sizes.includes(res.grid.rows)) {
         skipped++;
         console.log(`SKIP ${label}\n     grid detected as ${res.grid.rows}x${res.grid.cols} (expected ${sizes.map((n) => `${n}x${n}`).join(' or ')}); not scored`);
@@ -136,6 +152,6 @@ function score(res) {
   await browser.close();
   server.close();
   console.log(`\n${pairs.length - failures - skipped}/${pairs.length - skipped} scored pairs fully matched` +
-    (skipped ? ` (${skipped} skipped: implausible grid size)` : ''));
+    (skipped ? ` (${skipped} skipped)` : ''));
   process.exit(0);
 })().catch((e) => { console.error(e); process.exit(2); });

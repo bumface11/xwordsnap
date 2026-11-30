@@ -1,53 +1,10 @@
-/* global detectTextBoxes, recognizeTextBox */
-// Automatic clue-column detection. PP-OCR finds the "Across" and "Down"
-// headings (which also give the page tilt); the columns themselves are then
-// measured from the ink on the deskewed page, because the text detector drops
-// lines in dense newsprint. The clue numbers are right-justified, so a clear
-// vertical channel separates them from the clue text; its slope also gives the
-// perspective shear of the columns. Returns boxes in the shape app.js uses:
-// { corners, direction, split }.
-
-const AUTO_MAX_HEADING_CANDIDATES = 60;
-
-function editDistance(a, b) {
-  const prev = Array.from({ length: b.length + 1 }, (_, i) => i);
-  for (let i = 1; i <= a.length; i++) {
-    let diag = prev[0];
-    prev[0] = i;
-    for (let j = 1; j <= b.length; j++) {
-      const tmp = prev[j];
-      prev[j] = Math.min(prev[j] + 1, prev[j - 1] + 1, diag + (a[i - 1] === b[j - 1] ? 0 : 1));
-      diag = tmp;
-    }
-  }
-  return prev[b.length];
-}
-
-function headingKind(text) {
-  const t = text.toLowerCase().replace(/[^a-z]/g, '');
-  if (t.length >= 4 && t.length <= 7 && editDistance(t, 'across') <= 1) return 'across';
-  if (t.length >= 3 && t.length <= 5 && editDistance(t, 'down') <= 1) return 'down';
-  return null;
-}
+/* global detectTextBoxes */
+// Measure the clue columns from user-selected first clue numbers and the ink
+// on the page. Returns boxes in the shape app.js uses: { corners, direction, split }.
 
 function median(values) {
   const s = [...values].sort((a, b) => a - b);
   return s.length ? s[Math.floor(s.length / 2)] : 0;
-}
-
-// Rotates a canvas by `turns` quarter-turns clockwise.
-function rotateCanvasQuarter(canvas, turns) {
-  const t = ((turns % 4) + 4) % 4;
-  if (t === 0) return canvas;
-  const out = document.createElement('canvas');
-  const swap = t % 2 === 1;
-  out.width = swap ? canvas.height : canvas.width;
-  out.height = swap ? canvas.width : canvas.height;
-  const ctx = out.getContext('2d');
-  ctx.translate(out.width / 2, out.height / 2);
-  ctx.rotate(t * Math.PI / 2);
-  ctx.drawImage(canvas, -canvas.width / 2, -canvas.height / 2);
-  return out;
 }
 
 // Ink pixels (locally darker than their surroundings) of a canvas region, as
@@ -96,22 +53,22 @@ function shearedProfile(ink, win, s, yRef, size) {
   return profile;
 }
 
-// Measures one column from its heading. Coordinates are in the deskewed frame.
+// Measures one column from its starting point. Coordinates are in the deskewed frame.
 // Returns the sheared-space left/right bounds, the shear and the divider position.
-function measureColumn(ink, heading, h, top, bottomLimit, xCap, widthCap) {
-  const xMin = Math.floor(heading.x0 - 6 * h);
+function measureColumn(ink, start, h, top, bottomLimit, xCap, widthCap) {
+  const xMin = Math.floor(start.x0 - 6 * h);
   const size = Math.ceil(xCap + 3 * h - xMin);
   const win = { xMin, top, bottom: bottomLimit };
   const rows = Math.max(1, bottomLimit - top);
   const epsChannel = Math.max(1, 0.01 * rows);
 
-  // The number/clue channel is the emptiest strip just right of the heading's
-  // left edge; the shear that empties it most aligns the columns.
+  // The number/clue channel is the emptiest strip just right of the starting
+  // point; the shear that empties it most aligns the columns.
   // Photos are noisy, so look for the lowest-ink valley (mean over a narrow
   // band) rather than a perfectly empty strip.
   const bandW = Math.max(3, Math.round(0.25 * h));
-  const lo = Math.round(heading.x0 + 0.2 * h - xMin);
-  const hi = Math.round(heading.x0 + 3.5 * h - xMin);
+  const lo = Math.round(start.x0 + 0.2 * h - xMin);
+  const hi = Math.round(start.x0 + 3.5 * h - xMin);
   let best = null;
   for (let s = -0.14; s <= 0.14001; s += 0.005) {
     const profile = shearedProfile(ink, win, s, top, size);
@@ -239,41 +196,28 @@ function columnBottom(ink, col, h, top, bottomLimit) {
   return Math.min(bottomLimit, top + last + 1 + 3 * h);
 }
 
-// Finds the clue columns in a canvas, or returns null / { wrongOrientation }.
-async function analyseClueLayout(canvas, report) {
+// Finds the clue columns from the first clue number in each upright column.
+async function analyseClueLayout(canvas, starts, report) {
   await report('finding text');
   const raw = await detectTextBoxes(canvas);
   const lineBoxes = raw.filter((b) => (b.x1 - b.x0) >= 2.5 * (b.y1 - b.y0));
   if (lineBoxes.length < 6) return null;
 
-  // Page rotated by 90°: text lines come out taller than wide.
-  const tall = raw.filter((b) => (b.y1 - b.y0) > 1.5 * (b.x1 - b.x0)).length;
-  if (tall > lineBoxes.length) return { wrongOrientation: true };
-
   // Detected boxes are padded, so scale down to approximate a text line.
   const h = 0.7 * median(lineBoxes.map((b) => b.y1 - b.y0));
+  if (!starts || !starts.across || !starts.down ||
+      starts.down.x - starts.across.x < 8 * h) return null;
 
-  await report('looking for the Across and Down headings');
-  const candidates = raw
-    .filter((b) => {
-      const w = b.x1 - b.x0, bh = b.y1 - b.y0;
-      return bh >= 0.9 * h && w >= 1.8 * bh && w <= 8 * bh;
-    })
-    .sort((a, b) => a.y0 - b.y0 || a.x0 - b.x0)
-    .slice(0, AUTO_MAX_HEADING_CANDIDATES);
-  let across = null, down = null;
-  for (const b of candidates) {
-    const kind = headingKind(await recognizeTextBox(canvas, b));
-    if (kind === 'across' && !across) across = b;
-    if (kind === 'down' && !down) down = b;
-    if (across && down) break;
-  }
-  if (!across || !down || down.x0 <= across.x0) return null;
-
-  // Headings share a baseline, so the line between them gives the page tilt.
-  const cy = (b) => (b.y0 + b.y1) / 2;
-  const theta = Math.atan2(cy(down) - cy(across), (down.x0 + down.x1) / 2 - (across.x0 + across.x1) / 2);
-  if (Math.abs(theta) > 0.16) return null;
+  // Use the detected clue text lines, not the relative height of the taps,
+  // to estimate tilt. Upright boxes have no quad and contribute a zero angle.
+  const angles = lineBoxes.filter((b) =>
+    b.x0 >= starts.across.x - 3 * h && b.x0 <= starts.down.x + 8 * h &&
+    b.y0 >= Math.min(starts.across.y, starts.down.y) - h &&
+    b.y0 <= Math.max(starts.across.y, starts.down.y) + 20 * h
+  ).map((b) => b.quad
+    ? Math.atan2(b.quad[1].y - b.quad[0].y, b.quad[1].x - b.quad[0].x)
+    : 0);
+  const theta = Math.max(-0.16, Math.min(0.16, median(angles)));
   const cos = Math.cos(theta), sin = Math.sin(theta);
   const fwdRaw = (x, y) => ({ x: x * cos + y * sin, y: -x * sin + y * cos });
   const cs = [fwdRaw(0, 0), fwdRaw(canvas.width, 0), fwdRaw(canvas.width, canvas.height), fwdRaw(0, canvas.height)];
@@ -283,9 +227,11 @@ async function analyseClueLayout(canvas, report) {
     const xr = x + ox, yr = y + oy;
     return { x: xr * cos - yr * sin, y: xr * sin + yr * cos };
   };
-  const hA = { ...fwd(across.x0, cy(across)), y1: fwd(across.x0, across.y1).y };
-  const hD = { ...fwd(down.x0, cy(down)), y1: fwd(down.x0, down.y1).y };
-  hA.x0 = hA.x; hD.x0 = hD.x;
+  const a = fwd(starts.across.x, starts.across.y);
+  const d = fwd(starts.down.x, starts.down.y);
+  const startA = { x0: a.x + 0.2 * h };
+  const startD = { x0: d.x + 0.2 * h };
+  if (startD.x0 - startA.x0 < 8 * h) return null;
 
   await report('measuring the columns');
   const deskewed = document.createElement('canvas');
@@ -295,21 +241,21 @@ async function analyseClueLayout(canvas, report) {
   dctx.setTransform(cos, -sin, sin, cos, -ox, -oy);
   dctx.drawImage(canvas, 0, 0);
 
-  const top = Math.max(hA.y1, hD.y1) + 0.3 * h;
-  const pitch = hD.x0 - hA.x0;
-  const xEnd = hD.x0 + 1.3 * pitch;
-  const ink = inkPoints(deskewed, hA.x0 - 6 * h, top, xEnd, deskewed.height, Math.max(6, Math.round(h)));
+  const top = Math.max(0, Math.min(a.y, d.y) - h);
+  const pitch = startD.x0 - startA.x0;
+  const xEnd = startD.x0 + 1.3 * pitch;
+  const ink = inkPoints(deskewed, startA.x0 - 6 * h, top, xEnd, deskewed.height, Math.max(6, Math.round(h)));
   if (ink.xs.length < 500) return null;
 
   // Where the clue block ends: follow the detected text lines that start at a
-  // column's left edge down from the heading until a large vertical gap.
+  // column's left edge down from the start until a large vertical gap.
   // Lines elsewhere (pictures, other puzzles) are ignored because they do not
   // line up with the column.
-  const lineEnds = (head) => {
+  const lineEnds = (start) => {
     const lines = raw
       .filter((b) => (b.x1 - b.x0) >= 2 * (b.y1 - b.y0))
       .map((b) => ({ ...fwd(b.x0, (b.y0 + b.y1) / 2), h: b.y1 - b.y0 }))
-      .filter((p) => p.x > head.x0 - 1.5 * h && p.x < head.x0 + 6 * h && p.y > top)
+      .filter((p) => p.x > start.x0 - 1.5 * h && p.x < start.x0 + 6 * h && p.y > top)
       .sort((p, q) => p.y - q.y);
     let end = Math.ceil(top), prevY = top;
     for (const p of lines) {
@@ -319,15 +265,15 @@ async function analyseClueLayout(canvas, report) {
     }
     return end;
   };
-  const lastRow = Math.max(lineEnds(hA), lineEnds(hD));
+  const lastRow = Math.max(lineEnds(startA), lineEnds(startD));
   const bottomLimit = Math.min(deskewed.height, lastRow + 1);
   if (bottomLimit - top < 8 * h) return null;
 
-  const colA = measureColumn(ink, hA, h, top, bottomLimit, hD.x0 - 0.6 * h, 0);
+  const colA = measureColumn(ink, startA, h, top, bottomLimit, startD.x0 - 0.6 * h, 0);
   if (!colA) return null;
-  const dx = hD.x0 - hA.x0;
+  const dx = startD.x0 - startA.x0;
   // Down is about the same size as Across, so fall back to Across's geometry.
-  const colD = measureColumn(ink, hD, h, top, bottomLimit, hD.x0 + pitch, (colA.right - colA.left) * 1.08) || {
+  const colD = measureColumn(ink, startD, h, top, bottomLimit, startD.x0 + pitch, (colA.right - colA.left) * 1.08) || {
     s: colA.s,
     left: colA.left + dx,
     right: colA.right + dx,
@@ -407,6 +353,7 @@ async function analyseClueLayout(canvas, report) {
   for (const [direction, col] of [['across', colA], ['down', colD]]) {
     const bottom = bottomAll;
     const pad = 0.2 * h;
+    const outputTop = Math.max(0, top - 0.4 * h);
     const l = col.left - pad, r = col.right + 0.6 * h;
     const shearTo = (x, y, s) => {
       const p = inv(x + s * (y - top), y);
@@ -415,7 +362,7 @@ async function analyseClueLayout(canvas, report) {
     const split = Math.min(0.6, Math.max(0.01, (col.divider - l) / (r - l)));
     results.push({
       corners: {
-        tl: shearTo(l, top, col.s), tr: shearTo(r, top, col.sR),
+        tl: shearTo(l, outputTop, col.s), tr: shearTo(r, outputTop, col.sR),
         br: shearTo(r, bottom + pad, col.sR), bl: shearTo(l, bottom + pad, col.s),
       },
       direction,
@@ -425,19 +372,12 @@ async function analyseClueLayout(canvas, report) {
   return { boxes: results };
 }
 
-// Tries the page upright first (or sideways first if the text lines are tall),
-// then the other orientations. Returns { canvas, boxes } or null.
-async function autoDetectClueBoxes(photo, onProgress) {
+// The user rotates the photo before selecting the two starting points.
+async function autoDetectClueBoxes(photo, starts, onProgress) {
   const report = async (msg) => {
     if (onProgress) onProgress(msg);
     await new Promise((r) => setTimeout(r, 0));
   };
-  let order = [0, 2, 1, 3];
-  for (let i = 0; i < order.length; i++) {
-    const canvas = rotateCanvasQuarter(photo, order[i]);
-    const result = await analyseClueLayout(canvas, report);
-    if (result && result.boxes) return { canvas, boxes: result.boxes };
-    if (result && result.wrongOrientation && i === 0) order = [0, 1, 3, 2];
-  }
-  return null;
+  const result = await analyseClueLayout(photo, starts, report);
+  return result && result.boxes ? { canvas: photo, boxes: result.boxes } : null;
 }

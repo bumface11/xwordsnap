@@ -1,0 +1,18 @@
+{
+	"folders": [
+		{
+			"path": ".."
+		},
+		{
+			"path": "../../Pictures/xword"
+		}
+	],
+	"settings": {
+		"chat.tools.terminal.autoApprove": {
+			"/^node --check js/app\\.js; node --check sw\\.js$/": {
+				"approve": true,
+				"matchCommandLine": true
+			}
+		}
+	}
+}

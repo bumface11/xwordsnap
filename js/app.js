@@ -1,5 +1,5 @@
-/* global detectGrid, buildPuzzle, buildIpuz, gridClueNumbers, shareUrlFor, whenCvReady, recognizeClueBoxes, DEFAULT_SPLIT, splitLinePoints, splitHandlePoint, splitFromPoint */
-const APP_BUILD = 'v42 · 2026-11-02';
+/* global detectGrid, buildPuzzle, buildIpuz, gridClueNumbers, shareUrlFor, whenCvReady, recognizeClueBoxes, autoDetectClueBoxes, DEFAULT_SPLIT, splitLinePoints, splitHandlePoint, splitFromPoint */
+const APP_BUILD = 'v43 · 2026-11-30';
 
 let detection = null;
 let photoCanvas = null;   // downscaled source image
@@ -288,6 +288,10 @@ let selectedBoxIndex = null;      // box currently showing corner handles
 let resizeState = null;           // { index, corner } while dragging a handle
 let splitDrag = null;             // { index, s0, sp0 } while dragging the number/clue divider
 let extractedClueText = null;     // { across: {number:text}, down: {number:text} }
+let clueStarts = null;            // selected first clue numbers while guiding detection
+let clueStartPointer = null;
+let clueDetectionId = 0;
+let clueDetectionRunning = false;
 
 async function loadCluesPhoto(e) {
   const file = e.target.files[0];
@@ -316,6 +320,10 @@ $('cluesGallery').addEventListener('change', loadCluesPhoto);
 // extracted text). No OpenCV work happens here — enhancement is applied per
 // box, right before OCR, in recognizeClueBoxes.
 function resetCluesUiState() {
+  clueDetectionId++;
+  clueStarts = null;
+  clueStartPointer = null;
+  $('autoBoxesBtn').textContent = 'Detect columns';
   clueBoxes = [];
   selectedBoxIndex = null;
   extractedClueText = null;
@@ -341,25 +349,49 @@ $('cluesRotateBtn').addEventListener('click', () => {
   resetCluesUiState();
 });
 
-$('autoBoxesBtn').addEventListener('click', async () => {
+$('autoBoxesBtn').addEventListener('click', () => {
   if (!cluesPhotoCanvas) {
     setCluesStatus('Take or choose a clue photo first.');
     return;
   }
+  if (clueStarts) {
+    clueStarts = null;
+    clueStartPointer = null;
+    $('autoBoxesBtn').textContent = 'Detect columns';
+    setCluesStatus('Column detection cancelled.');
+    drawCluesCanvas();
+    return;
+  }
+  clueStarts = {};
+  $('autoBoxesBtn').textContent = 'Cancel detection';
+  setCluesStatus('Rotate the photo upright, then tap the first Across clue number.');
+  drawCluesCanvas();
+});
+
+async function detectGuidedColumns(starts) {
+  const photo = cluesPhotoCanvas;
+  const id = ++clueDetectionId;
+  clueStarts = null;
+  clueStartPointer = null;
+  clueDetectionRunning = true;
+  $('autoBoxesBtn').disabled = true;
+  $('autoBoxesBtn').textContent = 'Detect columns';
+  drawCluesCanvas();
   const started = Date.now();
   let step = 0;
   setCluesStatus('Detecting clue columns… (first run loads the OCR models)', null);
   try {
-    const result = await autoDetectClueBoxes(cluesPhotoCanvas, (msg) => {
+    const result = await autoDetectClueBoxes(photo, starts, (msg) => {
+      if (id !== clueDetectionId) return;
       step++;
       const secs = Math.round((Date.now() - started) / 1000);
       setCluesStatus(`Detecting clue columns… step ${step}: ${msg} (${secs}s)`, null);
     });
+    if (id !== clueDetectionId) return;
     if (!result) {
-      setCluesStatus('Could not find the Across and Down columns — draw the boxes by hand.');
+      setCluesStatus('Could not measure the columns. Check the photo is upright and tap the first clue numbers again, or draw the boxes by hand.');
       return;
     }
-    cluesPhotoCanvas = result.canvas;
     resetCluesUiState();
     clueBoxes = result.boxes;
     selectedBoxIndex = 0;
@@ -368,9 +400,12 @@ $('autoBoxesBtn').addEventListener('click', async () => {
     setCluesStatus('Columns found — adjust the corners or red divider if needed, then extract.');
   } catch (err) {
     console.error('Auto-detect failed', err);
-    setCluesStatus('⚠️ ' + errMsg(err));
+    if (id === clueDetectionId) setCluesStatus('⚠️ ' + errMsg(err));
+  } finally {
+    clueDetectionRunning = false;
+    $('autoBoxesBtn').disabled = false;
   }
-});
+}
 
 function drawCluesCanvas() {
   const canvas = $('cluesCanvas');
@@ -388,6 +423,13 @@ function renderCluesScene(ctx, includeHandles) {
     drawBoxOutline(ctx, box.corners, box.direction, i + 1, box.split);
     if (includeHandles && i === selectedBoxIndex) drawHandles(ctx, box.corners, box.split);
   });
+  if (clueStarts && clueStarts.across) {
+    const p = clueStarts.across;
+    ctx.fillStyle = '#2f6fed';
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, Math.max(5, ctx.canvas.width / 200), 0, Math.PI * 2);
+    ctx.fill();
+  }
   if (clueBoxDragStart && clueBoxDragStart.rect) {
     drawBoxOutline(ctx, cornerPoints(clueBoxDragStart.rect), 'across', clueBoxes.length + 1);
   }
@@ -657,7 +699,7 @@ function cluesCanvasPoint(e) {
 }
 
 $('cluesCanvas').addEventListener('pointerdown', (e) => {
-  if (!cluesPhotoCanvas) return;
+  if (!cluesPhotoCanvas || clueDetectionRunning) return;
   e.preventDefault();
   const canvas = e.target;
   canvas.setPointerCapture(e.pointerId);
@@ -668,6 +710,7 @@ $('cluesCanvas').addEventListener('pointerdown', (e) => {
     resizeState = null;
     splitDrag = null;
     clueBoxDragStart = null;
+    clueStartPointer = null;
     hideMagnifier();
     cluesGestureActive = true;
     startCluesGesture();
@@ -677,6 +720,11 @@ $('cluesCanvas').addEventListener('pointerdown', (e) => {
   if (cluesGestureActive) return;
 
   const p = cluesCanvasPoint(e);
+
+  if (clueStarts) {
+    clueStartPointer = { id: e.pointerId, x: e.clientX, y: e.clientY };
+    return;
+  }
 
   if (selectedBoxIndex !== null) {
     const corner = hitTestHandle(clueBoxes[selectedBoxIndex].corners, p, canvas);
@@ -750,6 +798,25 @@ $('cluesCanvas').addEventListener('pointermove', (e) => {
 });
 $('cluesCanvas').addEventListener('pointerup', (e) => {
   if (endCluesPointer(e)) return;
+  if (clueStarts && clueStartPointer && clueStartPointer.id === e.pointerId) {
+    const moved = Math.hypot(e.clientX - clueStartPointer.x, e.clientY - clueStartPointer.y);
+    clueStartPointer = null;
+    if (moved > 15) {
+      setCluesStatus('Tap the first clue number; use two fingers to zoom or pan.');
+      return;
+    }
+    const p = cluesCanvasPoint(e);
+    if (!clueStarts.across) {
+      clueStarts.across = p;
+      setCluesStatus('Now tap the first Down clue number.');
+      drawCluesCanvas();
+    } else if (p.x <= clueStarts.across.x) {
+      setCluesStatus('Tap the first Down clue number to the right of Across.');
+    } else {
+      detectGuidedColumns({ across: clueStarts.across, down: p });
+    }
+    return;
+  }
   if (splitDrag) {
     splitDrag = null;
     hideMagnifier();
@@ -779,6 +846,7 @@ $('cluesCanvas').addEventListener('pointerup', (e) => {
     renderBoxList();
   }
   clueBoxDragStart = null;
+  clueStartPointer = null;
   drawCluesCanvas();
 });
 
@@ -789,6 +857,7 @@ $('cluesCanvas').addEventListener('pointercancel', (e) => {
   resizeState = null;
   splitDrag = null;
   clueBoxDragStart = null;
+  clueStartPointer = null;
   hideMagnifier();
   drawCluesCanvas();
 });

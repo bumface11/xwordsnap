@@ -101,6 +101,7 @@ const types = {
       window.ocrCalls = 0;
       window.recognizeClueBoxes = async (photo, boxes, progress, expected, options) => {
         window.ocrCalls++;
+        window.ocrSlotLengths = options.slotLengths;
         const result = { across: { 1: 'Across clue' }, down: { 1: 'Down clue' } };
         progress(0.5, 'reading');
         options.onClues(result, [{ box: 0, number: '1', corners: [
@@ -133,6 +134,9 @@ const types = {
     await page.locator('#scanConfirmStartsBtn').click();
     await page.waitForFunction(() => window.ocrCalls === 1 &&
       document.getElementById('scanActionBtn').textContent === 'Use these clues');
+    assert.deepEqual(await page.evaluate(() => window.ocrSlotLengths), {
+      across: { 1: 3, 4: 3, 5: 3 }, down: { 1: 3, 2: 3, 3: 3 },
+    });
     assert.equal(await page.locator('#scanConfirmStartsBtn').isVisible(), false);
     assert.equal(await page.locator('#review').isVisible(), true);
     assert.equal(await page.locator('#scanReviewGridBtn').isVisible(), true);
@@ -317,6 +321,60 @@ const types = {
     assert.equal(parsed[0].marks[1].x0, 60);
     assert.equal(parsed[0].text, 'First line continued (5)');
     console.log('PASS wrapped clues highlight their recognized lines');
+
+    const enumeration = await page.evaluate(async () => {
+      const lengths = gridClueLengths(3, 4, [
+        [false, false, false, false],
+        [false, false, true, false],
+        [false, true, false, false],
+      ]);
+      const cases = [
+        ['Example 1 5', 6], ['Example 15', 6], ['Example (1 5', 6],
+        ['Example 1,5)', 6], ['Example (1,5).', 6], ['Example 15', 15],
+        ['Example (3,12)', 15], ['Example 1 5', 7], ['Example 1,05', 6],
+        ['Example (3-4)', 7], ['Example 15', undefined], ['Example', 6],
+        ['2024 was the year 5', 5],
+      ].map(([text, length]) => repairClueEnumeration(text, length));
+      window.getOcrEngine = async () => ({});
+      window.warpAndEnhanceQuad = async (canvas) => ({
+        canvas, splitLine: { top: { x: 50, y: 0 }, bottom: { x: 50, y: 100 } },
+        toSource: (point) => point,
+      });
+      window.deskewWarped = (canvas, splitLine) => ({ canvas, splitLine, toOriginal: (point) => point });
+      window.ocrWords = async (canvas, splitLine, progress, onWords) => {
+        const words = [
+          { text: '1', x0: 10, x1: 20, y0: 10, y1: 20 },
+          { text: 'Example 1 3', x0: 60, x1: 150, y0: 10, y1: 20 },
+          { text: '9', x0: 10, x1: 20, y0: 40, y1: 50 },
+          { text: 'Other 2', x0: 60, x1: 150, y0: 40, y1: 50 },
+        ];
+        onWords(words);
+        return words;
+      };
+      const partial = [];
+      const result = await recognizeClueBoxes(document.createElement('canvas'), [{ direction: 'across' }], null,
+        { across: ['1', '4'], down: [] }, {
+          slotLengths: lengths,
+          onClues: (clues) => partial.push(clues),
+        });
+      window.ocrWords = async () => [
+        { text: '1 Other 1 2', x0: 60, x1: 150, y0: 10, y1: 20 },
+      ];
+      const fallback = await recognizeClueBoxes(document.createElement('canvas'), [{ direction: 'down' }], null,
+        { across: [], down: ['1'] }, { slotLengths: lengths });
+      return { lengths, cases, partial, result, fallback };
+    });
+    assert.deepEqual(enumeration.lengths, { across: { 1: 4, 4: 2, 5: 2 }, down: { 1: 3, 2: 2, 3: 3 } });
+    assert.deepEqual(enumeration.cases, [
+      'Example (1,5)', 'Example (1,5)', 'Example (1,5)',
+      'Example (1,5)', 'Example (1,5).', 'Example (15)',
+      'Example (3,12)', 'Example 1 5', 'Example 1,05',
+      'Example (3-4)', 'Example 15', 'Example', '2024 was the year (5)',
+    ]);
+    assert.deepEqual(enumeration.result.across, { 1: 'Example (1,3)', 4: 'Other (2)' });
+    assert.deepEqual(enumeration.partial[0], enumeration.result);
+    assert.deepEqual(enumeration.fallback.down, { 1: 'Other (1,2)' });
+    console.log('PASS grid slot lengths and OCR enumeration recovery');
 
     if (process.argv.includes('--real')) {
       await page.goto(`http://127.0.0.1:${server.address().port}/`);

@@ -256,6 +256,21 @@ function repairClueNumbers(clues, expected) {
   });
 }
 
+function repairClueEnumeration(text, slotLength) {
+  if (!Number.isInteger(slotLength) || slotLength < 1) return text;
+  const match = text.match(/(^|\s)(\(?\s*\d+(?:[\s,]+\d+)*\s*\)?)([.,]?)\s*$/);
+  if (!match) return text;
+  const groups = match[2].match(/\d+/g);
+  let numbers = groups.map(Number);
+  const sum = (values) => values.reduce((total, value) => total + value, 0);
+  if (groups.length === 1 && sum(numbers) !== slotLength) {
+    numbers = groups[0].split('').map(Number);
+  }
+  if (groups.some((group) => group.startsWith('0')) ||
+      numbers.some((number) => number < 1) || sum(numbers) !== slotLength) return text;
+  return text.slice(0, match.index) + match[1] + `(${numbers.join(',')})` + match[3];
+}
+
 // Straightened box images and where each scanned clue sits in them, so the
 // review step can show the area where a missing clue should be.
 let lastClueScan = { across: [], down: [] };
@@ -518,7 +533,7 @@ function deskewWarped(canvas, splitLine) {
 // `options.onClues(result, marks)` reports parsed text and source-photo
 // positions for clues with identifiable number boxes.
 async function recognizeClueBoxes(sourceCanvas, boxes, onProgress, expected = null, options = {}) {
-  const { signal, onClues } = options;
+  const { signal, onClues, slotLengths } = options;
   const acrossText = {};
   const downText = {};
   const marksByBox = boxes.map(() => []);
@@ -529,7 +544,10 @@ async function recognizeClueBoxes(sourceCanvas, boxes, onProgress, expected = nu
     let clues = parseClueWords(words, splitLine);
     // Nothing found left of the divider — fall back to matching numbers in the plain text.
     if (!clues.length) clues = parseClueLines(wordsToText(words));
-    return repairClueNumbers(clues, expected && expected[direction]);
+    return repairClueNumbers(clues, expected && expected[direction]).map((clue) => ({
+      ...clue,
+      text: repairClueEnumeration(clue.text, slotLengths && slotLengths[direction] && slotLengths[direction][clue.number]),
+    }));
   };
   const scan = { across: [], down: [] };
   lastClueScan = scan;

@@ -1,5 +1,5 @@
-/* global detectGrid, buildPuzzle, buildIpuz, gridClueNumbers, shareUrlFor, whenCvReady, recognizeClueBoxes, autoDetectClueBoxes, DEFAULT_SPLIT, splitLinePoints, splitHandlePoint, splitFromPoint */
-const APP_BUILD = 'v47 · 2026-11-30';
+/* global detectGrid, buildPuzzle, buildIpuz, gridClueNumbers, gridClueLengths, shareUrlFor, whenCvReady, recognizeClueBoxes, autoDetectClueBoxes, DEFAULT_SPLIT, splitLinePoints, splitHandlePoint, splitFromPoint */
+const APP_BUILD = 'v48 · 2026-11-30';
 
 let detection = null;
 let photoCanvas = null;   // downscaled source image
@@ -1263,6 +1263,7 @@ $('extractCluesBtn').addEventListener('click', async () => {
       if (current()) setCluesStatus(`Running OCR… ${Math.round(frac * 100)}%${msg ? ' — ' + msg : ''}`, frac);
     }, gridClueNumbers(detection.rows, detection.cols, detection.blackCells), {
       signal,
+      slotLengths: gridClueLengths(detection.rows, detection.cols, detection.blackCells),
       onClues: (partial, marks = []) => {
         if (current()) {
           extractedClueText = partial;

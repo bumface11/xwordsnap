@@ -9,6 +9,8 @@ Recognized clue text is highlighted approximately on the photo as scanning
 proceeds; the highlight does not guarantee that the text was read correctly.
 Cancellation takes effect between processing operations; partially recognized
 clues are retained. Review the grid and clues before sharing.
+Trailing answer lengths are formatted using the corresponding detected grid
+slot when the scanned numbers add up to its length; other text is left as read.
 
 If detection fails, crop or rotate the grid, or draw and adjust clue boxes
 manually. Detection uses the clue-column layout, not printed headings. The

@@ -73,6 +73,8 @@ async function warpAndEnhanceQuad(sourceCanvas, corners, split = DEFAULT_SPLIT) 
   const dstPts = cv.matFromArray(4, 1, cv.CV_32FC2,
     [0, 0, width - 1, 0, width - 1, height - 1, 0, height - 1]);
   const transform = cv.getPerspectiveTransform(srcPts, dstPts);
+  const inverse = cv.getPerspectiveTransform(dstPts, srcPts);
+  const inverseValues = Array.from(inverse.data64F);
 
   // Carry the divider line through the same perspective transform so it can
   // be located in the warped, enhanced image the OCR words are measured in.
@@ -106,11 +108,17 @@ async function warpAndEnhanceQuad(sourceCanvas, corners, split = DEFAULT_SPLIT) 
   out.height = padded.rows;
   cv.imshow(out, padded);
 
-  [src, srcPts, dstPts, transform, warped, resized, padded]
+  [src, srcPts, dstPts, transform, inverse, warped, resized, padded]
     .forEach((m) => m.delete());
   // Same upscale and 20px padding the pipeline applied above.
   const toFinal = (p) => ({ x: p.x * scale + 20, y: p.y * scale + 20 });
-  return { canvas: out, splitLine: { top: toFinal(warpedTop), bottom: toFinal(warpedBottom) } };
+  const toSource = (p) => {
+    const x = (p.x - 20) / scale, y = (p.y - 20) / scale;
+    const m = inverseValues;
+    const d = m[6] * x + m[7] * y + m[8];
+    return { x: (m[0] * x + m[1] * y + m[2]) / d, y: (m[3] * x + m[4] * y + m[5]) / d };
+  };
+  return { canvas: out, splitLine: { top: toFinal(warpedTop), bottom: toFinal(warpedBottom) }, toSource };
 }
 
 
@@ -176,7 +184,7 @@ function parseClueWords(words, splitLine) {
     const yc = (w.y0 + w.y1) / 2;
     if ((w.x0 + w.x1) / 2 < dividerX(yc)) {
       const number = numberFromToken(w.text);
-      if (number) clues.push({ number, yc, parts: [] });
+      if (number) clues.push({ number, yc, parts: [], numberBox: w, marks: [] });
     } else {
       textWords.push({ ...w, yc: w.yl ?? yc });
     }
@@ -207,12 +215,20 @@ function parseClueWords(words, splitLine) {
     if (owner.closed) {
       continue;
     }
+    const markedWords = owner.parts.length ? line.words : [owner.numberBox, ...line.words];
+    owner.marks.push({
+      x0: Math.min(...markedWords.map((w) => w.x0)),
+      y0: Math.min(...markedWords.map((w) => w.y0)),
+      x1: Math.max(...markedWords.map((w) => w.x1)),
+      y1: Math.max(...markedWords.map((w) => w.y1)),
+    });
     owner.parts.push(lineText);
     if (endsClue(lineText)) owner.closed = true;
   }
   return clues
     .filter((c) => c.parts.length)
-    .map((c) => ({ number: c.number, yc: c.yc, text: c.parts.join(' ').replace(/\s+/g, ' ').trim() }));
+    .map((c) => ({ number: c.number, yc: c.yc, marks: c.marks,
+      text: c.parts.join(' ').replace(/\s+/g, ' ').trim() }));
 }
 
 // Fixes misread clue numbers using the numbers the grid says exist. Clues come
@@ -470,7 +486,7 @@ function estimateTextSlope(canvas) {
 // Levels the text lines of a warped crop, carrying the divider line along.
 function deskewWarped(canvas, splitLine) {
   const slope = estimateTextSlope(canvas);
-  if (!slope) return { canvas, splitLine, slope: 0 };
+  if (!slope) return { canvas, splitLine, slope: 0, toOriginal: (p) => p };
   const theta = Math.atan(slope);
   const padY = Math.ceil(canvas.width * Math.abs(Math.sin(theta))) + 2;
   const out = document.createElement('canvas');
@@ -487,7 +503,11 @@ function deskewWarped(canvas, splitLine) {
     const dx = p.x - canvas.width / 2, dy = p.y - canvas.height / 2;
     return { x: dx * cos - dy * sin + out.width / 2, y: dx * sin + dy * cos + out.height / 2 };
   };
-  return { canvas: out, splitLine: { top: move(splitLine.top), bottom: move(splitLine.bottom) }, slope };
+  const toOriginal = (p) => {
+    const dx = p.x - out.width / 2, dy = p.y - out.height / 2;
+    return { x: dx * cos + dy * sin + canvas.width / 2, y: -dx * sin + dy * cos + canvas.height / 2 };
+  };
+  return { canvas: out, splitLine: { top: move(splitLine.top), bottom: move(splitLine.bottom) }, slope, toOriginal };
 }
 
 // Runs OCR on each box (in the order given) and merges the parsed clues into
@@ -495,12 +515,13 @@ function deskewWarped(canvas, splitLine) {
 // user-assigned direction. `sourceCanvas` is the raw (unprocessed) clue
 // photo — each box's quad is perspective-corrected and enhanced individually.
 // `options.signal` (AbortSignal) cancels the run, rejecting with an AbortError.
-// `options.onClues(result)` is called whenever more clues have been parsed,
-// with the same { across, down } shape as the final result.
+// `options.onClues(result, marks)` reports parsed text and source-photo
+// positions for clues with identifiable number boxes.
 async function recognizeClueBoxes(sourceCanvas, boxes, onProgress, expected = null, options = {}) {
   const { signal, onClues } = options;
   const acrossText = {};
   const downText = {};
+  const marksByBox = boxes.map(() => []);
   const throwIfAborted = () => {
     if (signal && signal.aborted) throw new DOMException('Extraction cancelled', 'AbortError');
   };
@@ -531,7 +552,7 @@ async function recognizeClueBoxes(sourceCanvas, boxes, onProgress, expected = nu
     await emit(at(0), `${label}: straightening and enhancing`);
     const warpedBox = await warpAndEnhanceQuad(
       sourceCanvas, box.corners, box.split ?? DEFAULT_SPLIT);
-    const { canvas, splitLine } = deskewWarped(warpedBox.canvas, warpedBox.splitLine);
+    const { canvas, splitLine, toOriginal } = deskewWarped(warpedBox.canvas, warpedBox.splitLine);
     const direction = box.direction === 'down' ? 'down' : 'across';
     const bucket = direction === 'down' ? downText : acrossText;
     // Clues from this box so far; replaced wholesale as more lines are read.
@@ -540,7 +561,15 @@ async function recognizeClueBoxes(sourceCanvas, boxes, onProgress, expected = nu
       for (const { number } of shown) delete bucket[number];
       for (const { number, text } of clues) bucket[number] = text;
       shown = clues;
-      if (onClues) onClues({ across: { ...acrossText }, down: { ...downText } });
+      if (onClues) {
+        const toSource = (p) => warpedBox.toSource(toOriginal(p));
+        marksByBox[i] = clues.flatMap((c) => (c.marks || []).map(({ x0, y0, x1, y1 }) => ({
+          box: i, number: c.number,
+          corners: [toSource({ x: x0, y: y0 }), toSource({ x: x1, y: y0 }),
+            toSource({ x: x1, y: y1 }), toSource({ x: x0, y: y1 })],
+        })));
+        onClues({ across: { ...acrossText }, down: { ...downText } }, marksByBox.flat());
+      }
     };
     const words = await ocrWords(canvas, splitLine,
       (f, msg) => emit(at(0.1 + 0.9 * f), `${label}: ${msg}`),

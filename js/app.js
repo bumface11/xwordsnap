@@ -1,5 +1,5 @@
 /* global detectGrid, buildPuzzle, buildIpuz, gridClueNumbers, shareUrlFor, whenCvReady, recognizeClueBoxes, autoDetectClueBoxes, DEFAULT_SPLIT, splitLinePoints, splitHandlePoint, splitFromPoint */
-const APP_BUILD = 'v43 · 2026-11-30';
+const APP_BUILD = 'v45 · 2026-11-30';
 
 let detection = null;
 let photoCanvas = null;   // downscaled source image
@@ -11,6 +11,133 @@ const $ = (id) => document.getElementById(id);
 const statusEl = $('status');
 const progressBar = $('cvProgressBar');
 const progressWrap = $('cvProgressWrap');
+let scanPhase = 'idle';
+let scanId = 0;
+let gridLoading = false;
+let cluesLoading = false;
+let gridDetectionRunning = false;
+
+function updatePhotoControls() {
+  const busy = ['grid', 'select', 'boxes', 'ocr', 'gridManual', 'gridSetup'].includes(scanPhase) ||
+    gridDetectionRunning || clueDetectionRunning || !!extractAbort;
+  for (const id of ['camera', 'galleryInput', 'cluesCamera', 'cluesGallery']) $(id).disabled = busy;
+  $('startScanBtn').disabled = busy || gridLoading || cluesLoading || !photoCanvas || !cluesPhotoCanvas;
+  $('manualGridBtn').disabled = busy || gridLoading || !photoCanvas;
+  $('sampleBtn').disabled = busy;
+}
+
+function setScanPhase(phase) {
+  scanPhase = phase;
+  $('scanPanel').hidden = phase === 'idle';
+  $('scanCancelBtn').hidden = !['grid', 'select', 'boxes', 'ocr', 'gridManual', 'gridSetup', 'review', 'manual'].includes(phase);
+  $('scanRotateBtn').hidden = phase !== 'select';
+  $('scanManualBtn').hidden = phase !== 'select';
+  $('scanReviewGridBtn').hidden = phase !== 'done';
+  $('scanSkipBtn').hidden = phase !== 'review';
+  $('scanActionBtn').hidden = !['manual', 'done', 'review'].includes(phase);
+  $('scanActionBtn').textContent = phase === 'done' ? 'Use these clues' :
+    phase === 'review' ? 'Continue to clues' : 'Extract clues';
+  $('scanCancelBtn').textContent = phase === 'grid' || phase === 'boxes' ? 'Cancel after step' : 'Cancel scan';
+  updatePhotoControls();
+}
+
+function setScanStatus(msg, fraction) {
+  $('scanStatus').textContent = msg;
+  const bar = $('scanProgress');
+  bar.hidden = fraction === undefined;
+  if (fraction === null) bar.removeAttribute('value');
+  else if (fraction !== undefined) bar.value = fraction;
+}
+
+function cancelScan() {
+  const wasOcr = scanPhase === 'ocr';
+  const wasBoxes = clueDetectionRunning;
+  scanId++;
+  if (clueDetectionRunning) clueDetectionId++;
+  clueStarts = null;
+  clueStartPointer = null;
+  $('autoBoxesBtn').textContent = 'Detect columns';
+  if (extractAbort) extractAbort.abort();
+  setScanPhase('cancelled');
+  const msg = wasOcr || wasBoxes || gridDetectionRunning
+    ? 'Cancelling scan after the current operation…'
+    : 'Scan cancelled. You can retry or use the manual controls.';
+  setScanStatus(msg);
+  statusEl.textContent = msg;
+  if (cluesPhotoCanvas && !$('clues').hidden) drawCluesCanvas();
+}
+
+$('scanCancelBtn').addEventListener('click', cancelScan);
+$('scanRotateBtn').addEventListener('click', () => $('cluesRotateBtn').click());
+$('scanReviewGridBtn').addEventListener('click', () =>
+  $('review').scrollIntoView({ behavior: 'smooth', block: 'start' }));
+$('scanSkipBtn').addEventListener('click', () => $('skipCluesFromReviewBtn').click());
+$('scanManualBtn').addEventListener('click', () => {
+  clueStarts = null;
+  clueStartPointer = null;
+  $('autoBoxesBtn').textContent = 'Detect columns';
+  setScanPhase('manual');
+  setCluesStatus('Draw boxes around the clue columns, then select Extract clues.');
+  drawCluesCanvas();
+});
+$('scanActionBtn').addEventListener('click', () => {
+  if (scanPhase === 'done') $('confirmCluesBtn').click();
+  else if (scanPhase === 'review') $('confirmGridBtn').click();
+  else if (scanPhase === 'manual') $('extractCluesBtn').click();
+});
+
+function beginGuidedSelection() {
+  $('clues').hidden = false;
+  applyCluesView();
+  setScanPhase('select');
+  clueStarts = {};
+  $('autoBoxesBtn').textContent = 'Cancel detection';
+  setCluesStatus('Check the clue photo is upright, then tap the first Across clue number.');
+  drawCluesCanvas();
+  $('clues').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+$('startScanBtn').addEventListener('click', async () => {
+  if (!photoCanvas || !cluesPhotoCanvas) return;
+  const id = ++scanId;
+  detection = null;
+  clearClueMarks();
+  if (cluesPhotoCanvas) drawCluesCanvas();
+  $('crop').hidden = true;
+  $('review').hidden = true;
+  $('clues').hidden = true;
+  $('result').hidden = true;
+  gridDetectionRunning = true;
+  setScanPhase('grid');
+  setScanStatus('Detecting the grid… Cancel takes effect after the current operation.', null);
+  try {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    if (id !== scanId) return;
+    const result = await detectGrid(photoCanvas);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    if (id !== scanId) return;
+    detection = result;
+    cropCanvasEl = photoCanvas;
+    renderReview();
+    beginGuidedSelection();
+  } catch (err) {
+    if (id !== scanId) return;
+    console.error('Grid detection failed', err);
+    setScanPhase('gridManual');
+    showCropStep();
+    setScanStatus('Grid detection failed: ' + errMsg(err) + '. Crop or rotate the grid and retry.');
+  } finally {
+    gridDetectionRunning = false;
+    if (scanPhase === 'cancelled') setScanStatus('Scan cancelled. You can retry or use the manual controls.');
+    updatePhotoControls();
+  }
+});
+function beginManualGrid() {
+  setScanPhase('gridSetup');
+  setScanStatus('Crop or rotate the grid, then select Detect grid or Use whole image.');
+  showCropStep();
+}
+$('manualGridBtn').addEventListener('click', beginManualGrid);
 
 $('buildNote').textContent = `build ${APP_BUILD}`;
 
@@ -39,10 +166,14 @@ async function loadGridPhoto(e) {
   const file = e.target.files[0];
   e.target.value = '';           // allow picking the same file again
   if (!file) return;
+  if (scanPhase !== 'idle') { cancelScan(); setScanPhase('idle'); }
+  gridLoading = true;
+  updatePhotoControls();
   statusEl.textContent = 'Loading photo…';
+  const url = URL.createObjectURL(file);
   try {
     const img = $('photo');
-    img.src = URL.createObjectURL(file);
+    img.src = url;
     await img.decode();
     photoCanvas = document.createElement('canvas');
     // Downscale for speed — detection doesn't need full camera resolution
@@ -50,9 +181,20 @@ async function loadGridPhoto(e) {
     photoCanvas.width = Math.round(img.naturalWidth * scale);
     photoCanvas.height = Math.round(img.naturalHeight * scale);
     photoCanvas.getContext('2d').drawImage(img, 0, 0, photoCanvas.width, photoCanvas.height);
-    showCropStep();
+    detection = null;
+    clearClueMarks();
+    if (cluesPhotoCanvas) drawCluesCanvas();
+    $('crop').hidden = true;
+    $('review').hidden = true;
+    $('result').hidden = true;
+    $('gridPhotoName').textContent = `Grid: ${file.name}`;
+    statusEl.textContent = 'Grid photo ready. Choose a clues photo, then start the scan.';
   } catch (err) {
     statusEl.textContent = '⚠️ ' + errMsg(err);
+  } finally {
+    URL.revokeObjectURL(url);
+    gridLoading = false;
+    updatePhotoControls();
   }
 }
 $('camera').addEventListener('change', loadGridPhoto);
@@ -61,8 +203,11 @@ $('galleryInput').addEventListener('change', loadGridPhoto);
 // --- Test harness: synthesize a 15×15 grid so the pipeline can be exercised
 // --- without a camera (desktop browser, Codespaces port-forward, etc.) ---
 $('sampleBtn').addEventListener('click', () => {
+  if (scanPhase !== 'idle') { cancelScan(); setScanPhase('idle'); }
   photoCanvas = makeSampleGrid();
-  showCropStep();
+  $('gridPhotoName').textContent = 'Grid: sample';
+  updatePhotoControls();
+  beginManualGrid();
 });
 
 function makeSampleGrid(n = 15, px = 900) {
@@ -151,6 +296,7 @@ function canvasPoint(e) {
 }
 
 $('cropCanvas').addEventListener('pointerdown', (e) => {
+  if (gridDetectionRunning) return;
   e.preventDefault();
   dragStart = canvasPoint(e);
   e.target.setPointerCapture(e.pointerId);
@@ -173,17 +319,51 @@ $('cropCanvas').addEventListener('pointerup', () => {
 });
 
 async function runDetection(source) {
+  if (gridDetectionRunning) return;
+  if (scanPhase === 'idle' || scanPhase === 'cancelled') setScanPhase('gridSetup');
+  gridDetectionRunning = true;
+  $('detectBtn').disabled = true;
+  $('fullBtn').disabled = true;
+  $('rotateBtn').disabled = true;
+  updatePhotoControls();
+  const guided = scanPhase === 'gridManual';
+  const manual = scanPhase === 'gridSetup';
+  const id = scanId;
   statusEl.textContent = 'Detecting grid…';
+  if (guided || manual) setScanStatus('Detecting the grid… Cancel takes effect after the current operation.', null);
   try {
-    detection = await detectGrid(source);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    if ((guided || manual) && id !== scanId) return;
+    const result = await detectGrid(source);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    if ((guided || manual) && id !== scanId) return;
+    detection = result;
     console.log('detection result', detection);   // inspectable in DevTools
     renderReview();
+    if (guided) {
+      $('crop').hidden = true;
+      beginGuidedSelection();
+      return;
+    }
     $('review').hidden = false;
+    if (manual) {
+      setScanPhase('review');
+      setScanStatus('Check the grid, then continue to clues or skip them.');
+    }
     statusEl.textContent = 'Tap cells to fix mistakes, then share.';
     $('review').scrollIntoView({ behavior: 'smooth', block: 'start' });
   } catch (err) {
+    if ((guided || manual) && id !== scanId) return;
     console.error('detection failed', err);
     statusEl.textContent = '⚠️ ' + errMsg(err);
+    if (guided || manual) setScanStatus('Grid detection failed: ' + errMsg(err) + '. Adjust the crop and retry.');
+  } finally {
+    gridDetectionRunning = false;
+    $('detectBtn').disabled = false;
+    $('fullBtn').disabled = false;
+    $('rotateBtn').disabled = false;
+    if (scanPhase === 'cancelled') setScanStatus('Scan cancelled. You can retry or use the manual controls.');
+    updatePhotoControls();
   }
 }
 
@@ -233,6 +413,7 @@ function renderReview() {
     cell.onclick = () => {
       blackCells[r][c] = !blackCells[r][c];
       cell.classList.toggle('block');
+      if (extractedClueText && !extractAbort) renderClueResults();
     };
     overlay.appendChild(cell);
   }
@@ -242,6 +423,10 @@ function renderReview() {
 $('confirmGridBtn').addEventListener('click', () => {
   $('clues').hidden = false;
   statusEl.textContent = 'Take a photo of the clues, then draw a box around each column of text.';
+  if (scanPhase === 'review') {
+    setScanPhase('manual');
+    setCluesStatus(cluesPhotoCanvas ? 'Draw clue boxes or use Detect columns.' : 'Choose a clues photo above first.');
+  }
   $('clues').scrollIntoView({ behavior: 'smooth', block: 'start' });
 });
 
@@ -251,6 +436,7 @@ $('skipCluesFromReviewBtn').addEventListener('click', () => shareStep(null));
 let lastShareArgs = null;   // { rows, cols, blackCells, title, clueText } from the most recent shareStep()
 
 function shareStep(clueText) {
+  if (scanPhase !== 'idle') setScanPhase('idle');
   const { rows, cols, blackCells } = detection;
   const title = $('title').value.trim() || 'Scanned Crossword';
   lastShareArgs = { rows, cols, blackCells, title, clueText };
@@ -288,6 +474,8 @@ let selectedBoxIndex = null;      // box currently showing corner handles
 let resizeState = null;           // { index, corner } while dragging a handle
 let splitDrag = null;             // { index, s0, sp0 } while dragging the number/clue divider
 let extractedClueText = null;     // { across: {number:text}, down: {number:text} }
+let clueMarks = [];               // recognized text polygons in photo coordinates
+let clueMarksKey = '';
 let clueStarts = null;            // selected first clue numbers while guiding detection
 let clueStartPointer = null;
 let clueDetectionId = 0;
@@ -297,10 +485,14 @@ async function loadCluesPhoto(e) {
   const file = e.target.files[0];
   e.target.value = '';
   if (!file) return;
+  if (scanPhase !== 'idle' && scanPhase !== 'manual') { cancelScan(); setScanPhase('idle'); }
+  cluesLoading = true;
+  updatePhotoControls();
   statusEl.textContent = 'Loading clue photo…';
+  const url = URL.createObjectURL(file);
   try {
     const img = new Image();
-    img.src = URL.createObjectURL(file);
+    img.src = url;
     await img.decode();
     cluesPhotoCanvas = document.createElement('canvas');
     const scale = Math.min(1, 2400 / img.naturalWidth);
@@ -308,9 +500,16 @@ async function loadCluesPhoto(e) {
     cluesPhotoCanvas.height = Math.round(img.naturalHeight * scale);
     cluesPhotoCanvas.getContext('2d').drawImage(img, 0, 0, cluesPhotoCanvas.width, cluesPhotoCanvas.height);
     resetCluesUiState();
-    statusEl.textContent = 'Drag a box around each column of clue text.';
+    $('result').hidden = true;
+    $('cluesPhotoName').textContent = `Clues: ${file.name}`;
+    statusEl.textContent = 'Clues photo ready. Choose a grid photo, then start the scan.';
+    if (scanPhase === 'manual') setCluesStatus('Draw clue boxes or use Detect columns.');
   } catch (err) {
     statusEl.textContent = '⚠️ ' + errMsg(err);
+  } finally {
+    URL.revokeObjectURL(url);
+    cluesLoading = false;
+    updatePhotoControls();
   }
 }
 $('cluesCamera').addEventListener('change', loadCluesPhoto);
@@ -327,12 +526,18 @@ function resetCluesUiState() {
   clueBoxes = [];
   selectedBoxIndex = null;
   extractedClueText = null;
+  clearClueMarks();
   $('confirmCluesBtn').hidden = true;
   $('cluesResultList').innerHTML = '';
   cluesView.scale = 1; cluesView.tx = 0; cluesView.ty = 0;
   drawCluesCanvas();
   applyCluesView();
   renderBoxList();
+}
+
+function clearClueMarks() {
+  clueMarks = [];
+  clueMarksKey = '';
 }
 
 // Rotate the source clue photo 90° clockwise so the text reads upright.
@@ -347,6 +552,7 @@ $('cluesRotateBtn').addEventListener('click', () => {
   ctx.drawImage(cluesPhotoCanvas, -cluesPhotoCanvas.width / 2, -cluesPhotoCanvas.height / 2);
   cluesPhotoCanvas = rotated;
   resetCluesUiState();
+  if (scanPhase === 'select') beginGuidedSelection();
 });
 
 $('autoBoxesBtn').addEventListener('click', () => {
@@ -358,9 +564,13 @@ $('autoBoxesBtn').addEventListener('click', () => {
     clueStarts = null;
     clueStartPointer = null;
     $('autoBoxesBtn').textContent = 'Detect columns';
-    setCluesStatus('Column detection cancelled.');
+    if (scanPhase === 'select') setScanPhase('manual');
+    setCluesStatus('Column detection cancelled. Draw boxes manually or start detection again.');
     drawCluesCanvas();
     return;
+  }
+  if (detection && (scanPhase === 'idle' || scanPhase === 'cancelled' || scanPhase === 'done')) {
+    setScanPhase('manual');
   }
   clueStarts = {};
   $('autoBoxesBtn').textContent = 'Cancel detection';
@@ -369,17 +579,25 @@ $('autoBoxesBtn').addEventListener('click', () => {
 });
 
 async function detectGuidedColumns(starts) {
+  const automatic = scanPhase === 'select';
+  const run = scanId;
+  if (automatic) setScanPhase('boxes');
   const photo = cluesPhotoCanvas;
   const id = ++clueDetectionId;
   clueStarts = null;
   clueStartPointer = null;
   clueDetectionRunning = true;
   $('autoBoxesBtn').disabled = true;
+  $('cluesRotateBtn').disabled = true;
+  $('undoBoxBtn').disabled = true;
+  $('extractCluesBtn').disabled = true;
+  $('skipCluesBtn').disabled = true;
+  updatePhotoControls();
   $('autoBoxesBtn').textContent = 'Detect columns';
   drawCluesCanvas();
   const started = Date.now();
   let step = 0;
-  setCluesStatus('Detecting clue columns… (first run loads the OCR models)', null);
+  setCluesStatus('Detecting clue columns… (first run loads the OCR models; cancel takes effect after the current operation)', null);
   try {
     const result = await autoDetectClueBoxes(photo, starts, (msg) => {
       if (id !== clueDetectionId) return;
@@ -389,6 +607,7 @@ async function detectGuidedColumns(starts) {
     });
     if (id !== clueDetectionId) return;
     if (!result) {
+      if (automatic && run === scanId) setScanPhase('manual');
       setCluesStatus('Could not measure the columns. Check the photo is upright and tap the first clue numbers again, or draw the boxes by hand.');
       return;
     }
@@ -397,13 +616,26 @@ async function detectGuidedColumns(starts) {
     selectedBoxIndex = 0;
     drawCluesCanvas();
     renderBoxList();
-    setCluesStatus('Columns found — adjust the corners or red divider if needed, then extract.');
+    setCluesStatus(automatic ? 'Columns found. Starting clue recognition…' :
+      'Columns found — adjust the corners or red divider if needed, then extract.');
   } catch (err) {
     console.error('Auto-detect failed', err);
-    if (id === clueDetectionId) setCluesStatus('⚠️ ' + errMsg(err));
+    if (id === clueDetectionId) {
+      if (automatic && run === scanId) setScanPhase('manual');
+      setCluesStatus('⚠️ ' + errMsg(err));
+    }
   } finally {
     clueDetectionRunning = false;
     $('autoBoxesBtn').disabled = false;
+    $('cluesRotateBtn').disabled = false;
+    $('undoBoxBtn').disabled = false;
+    $('extractCluesBtn').disabled = false;
+    $('skipCluesBtn').disabled = false;
+    if (scanPhase === 'cancelled') setScanStatus('Scan cancelled. You can retry or use the manual controls.');
+    updatePhotoControls();
+  }
+  if (automatic && run === scanId && scanPhase === 'boxes' && clueBoxes.length) {
+    $('extractCluesBtn').click();
   }
 }
 
@@ -419,6 +651,16 @@ function drawCluesCanvas() {
 // so the loupe can omit handles without duplicating the drawing logic.
 function renderCluesScene(ctx, includeHandles) {
   ctx.drawImage(cluesPhotoCanvas, 0, 0);
+  ctx.save();
+  ctx.fillStyle = 'rgba(255, 220, 30, 0.35)';
+  for (const mark of clueMarks) {
+    ctx.beginPath();
+    ctx.moveTo(mark.corners[0].x, mark.corners[0].y);
+    for (const p of mark.corners.slice(1)) ctx.lineTo(p.x, p.y);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
   clueBoxes.forEach((box, i) => {
     drawBoxOutline(ctx, box.corners, box.direction, i + 1, box.split);
     if (includeHandles && i === selectedBoxIndex) drawHandles(ctx, box.corners, box.split);
@@ -699,7 +941,7 @@ function cluesCanvasPoint(e) {
 }
 
 $('cluesCanvas').addEventListener('pointerdown', (e) => {
-  if (!cluesPhotoCanvas || clueDetectionRunning) return;
+  if (!cluesPhotoCanvas || clueDetectionRunning || extractAbort) return;
   e.preventDefault();
   const canvas = e.target;
   canvas.setPointerCapture(e.pointerId);
@@ -768,6 +1010,7 @@ $('cluesCanvas').addEventListener('pointermove', (e) => {
   const p = cluesCanvasPoint(e);
 
   if (splitDrag) {
+    clearClueMarks();
     const box = clueBoxes[splitDrag.index];
     const s = splitDrag.s0 + splitFromPoint(box.corners, p) - splitDrag.sp0;
     box.split = Math.min(0.6, Math.max(0.01, s));
@@ -777,6 +1020,7 @@ $('cluesCanvas').addEventListener('pointermove', (e) => {
   }
 
   if (resizeState) {
+    clearClueMarks();
     const { index, corner, dx, dy } = resizeState;
     // Move only the dragged vertex — the other three corners stay put, so
     // the box can be skewed into an arbitrary quadrilateral, not just resized
@@ -842,6 +1086,7 @@ $('cluesCanvas').addEventListener('pointerup', (e) => {
     // The box always starts life as a plain rectangle; its four corners
     // become independently draggable afterwards via the handles.
     clueBoxes.push({ corners: cornerPoints(clueBoxDragStart.rect), direction: 'across', split: DEFAULT_SPLIT });
+    clearClueMarks();
     selectedBoxIndex = clueBoxes.length - 1;
     renderBoxList();
   }
@@ -864,6 +1109,7 @@ $('cluesCanvas').addEventListener('pointercancel', (e) => {
 
 $('undoBoxBtn').addEventListener('click', () => {
   clueBoxes.pop();
+  clearClueMarks();
   if (selectedBoxIndex !== null && selectedBoxIndex >= clueBoxes.length) selectedBoxIndex = null;
   drawCluesCanvas();
   renderBoxList();
@@ -894,7 +1140,7 @@ function renderBoxList() {
       if (box.direction === dir) opt.selected = true;
       select.appendChild(opt);
     }
-    select.onchange = () => { box.direction = select.value; drawCluesCanvas(); };
+    select.onchange = () => { box.direction = select.value; clearClueMarks(); drawCluesCanvas(); };
     row.appendChild(select);
 
     const removeBtn = document.createElement('button');
@@ -903,6 +1149,7 @@ function renderBoxList() {
     removeBtn.textContent = 'Remove';
     removeBtn.onclick = () => {
       clueBoxes.splice(i, 1);
+      clearClueMarks();
       if (selectedBoxIndex === i) selectedBoxIndex = null;
       else if (selectedBoxIndex !== null && selectedBoxIndex > i) selectedBoxIndex--;
       drawCluesCanvas();
@@ -918,6 +1165,7 @@ function renderBoxList() {
 function setCluesStatus(msg, fraction) {
   $('cluesStatus').textContent = msg;
   statusEl.textContent = msg;
+  if (scanPhase !== 'idle') setScanStatus(msg, fraction);
   const bar = $('cluesProgress');
   if (fraction === undefined) {
     bar.hidden = true;
@@ -935,43 +1183,92 @@ $('cancelExtractBtn').addEventListener('click', () => {
 });
 
 $('extractCluesBtn').addEventListener('click', async () => {
+  if (!detection) {
+    setCluesStatus('Detect the grid before extracting clues.');
+    return;
+  }
   if (!clueBoxes.length) {
     setCluesStatus('Draw at least one box around the clue text first.');
     return;
   }
   if (extractAbort) return;
+  const automatic = ['boxes', 'manual', 'cancelled'].includes(scanPhase);
+  const run = scanId;
+  const photo = cluesPhotoCanvas;
+  const generation = clueDetectionId;
+  const current = () => photo === cluesPhotoCanvas && generation === clueDetectionId && detection;
+  if (automatic) setScanPhase('ocr');
   extractAbort = new AbortController();
   const { signal } = extractAbort;
   $('extractCluesBtn').disabled = true;
+  $('autoBoxesBtn').disabled = true;
+  $('cluesRotateBtn').disabled = true;
+  $('undoBoxBtn').disabled = true;
+  $('skipCluesBtn').disabled = true;
+  $('skipCluesFromReviewBtn').disabled = true;
+  $('confirmGridBtn').disabled = true;
   $('cancelExtractBtn').hidden = false;
   $('confirmCluesBtn').hidden = true;
   extractedClueText = { across: {}, down: {} };
+  clearClueMarks();
+  drawCluesCanvas();
   renderClueResults(true);
   setCluesStatus('Running OCR… 0%', 0);
   try {
-    extractedClueText = await recognizeClueBoxes(cluesPhotoCanvas, clueBoxes, (frac, msg) => {
-          setCluesStatus(`Running OCR… ${Math.round(frac * 100)}%${msg ? ' — ' + msg : ''}`, frac);
+    const result = await recognizeClueBoxes(photo, clueBoxes, (frac, msg) => {
+      if (current()) setCluesStatus(`Running OCR… ${Math.round(frac * 100)}%${msg ? ' — ' + msg : ''}`, frac);
     }, gridClueNumbers(detection.rows, detection.cols, detection.blackCells), {
       signal,
-      onClues: (partial) => { extractedClueText = partial; renderClueResults(true); },
+      onClues: (partial, marks = []) => {
+        if (current()) {
+          extractedClueText = partial;
+          const key = JSON.stringify(marks);
+          if (key !== clueMarksKey) {
+            clueMarks = marks;
+            clueMarksKey = key;
+            drawCluesCanvas();
+          }
+          renderClueResults(true);
+        }
+      },
     });
+    if (!current() || signal.aborted) return;
+    extractedClueText = result;
     renderClueResults();
     $('confirmCluesBtn').hidden = false;
-    setCluesStatus('Check the extracted clues below, then continue.');
+    if (automatic && run === scanId) {
+      $('review').hidden = false;
+      setScanPhase('done');
+    }
+    setCluesStatus(automatic ? 'Check the grid and extracted clues, then select Use these clues.' :
+      'Check the extracted clues below, then continue.');
   } catch (err) {
+    if (!current()) return;
     if (err && err.name === 'AbortError') {
       // Keep whatever was read so it can be completed by hand.
       renderClueResults();
       $('confirmCluesBtn').hidden = false;
+      if (scanPhase === 'cancelled') {
+        $('review').hidden = false;
+        setScanPhase('done');
+      }
       setCluesStatus('Extraction cancelled — keeping the clues read so far.');
     } else {
       console.error('OCR failed', err);
+      if (automatic && run === scanId) setScanPhase('manual');
       setCluesStatus('⚠️ ' + errMsg(err));
     }
   } finally {
     extractAbort = null;
     $('extractCluesBtn').disabled = false;
+    $('autoBoxesBtn').disabled = false;
+    $('cluesRotateBtn').disabled = false;
+    $('undoBoxBtn').disabled = false;
+    $('skipCluesBtn').disabled = false;
+    $('skipCluesFromReviewBtn').disabled = false;
+    $('confirmGridBtn').disabled = false;
     $('cancelExtractBtn').hidden = true;
+    updatePhotoControls();
   }
 });
 

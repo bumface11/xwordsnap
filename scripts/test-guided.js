@@ -75,6 +75,265 @@ const types = {
     assert.equal(await button.textContent(), 'Detect columns');
     assert.deepEqual(errors, []);
     console.log('PASS guided selection, cancellation, validation and box display');
+
+    await page.reload();
+    assert.equal(await page.locator('#camera').getAttribute('capture'), 'environment');
+    assert.equal(await page.locator('#cluesCamera').getAttribute('capture'), 'environment');
+    await page.locator('#galleryInput').setInputFiles(path.join(root, 'sample', '20260913_102121.jpg'));
+    await page.locator('#cluesGallery').setInputFiles(path.join(root, 'sample', '20261025_101902.jpg'));
+    await page.waitForFunction(() => !document.getElementById('startScanBtn').disabled);
+    await page.evaluate(() => {
+      window.detectGrid = async (photo) => ({
+        rows: 3, cols: 3, blackCells: Array.from({ length: 3 }, () => [false, false, false]),
+        debugCanvas: photo,
+      });
+      window.autoDetectClueBoxes = async (photo) => {
+        const box = (x, direction) => ({
+          direction, split: 0.05,
+          corners: { tl: { x, y: 200 }, tr: { x: x + 200, y: 200 },
+            br: { x: x + 200, y: 500 }, bl: { x, y: 500 } },
+        });
+        return { canvas: photo, boxes: [box(100, 'across'), box(500, 'down')] };
+      };
+      window.ocrCalls = 0;
+      window.recognizeClueBoxes = async (photo, boxes, progress, expected, options) => {
+        window.ocrCalls++;
+        const result = { across: { 1: 'Across clue' }, down: { 1: 'Down clue' } };
+        progress(0.5, 'reading');
+        options.onClues(result, [{ box: 0, number: '1', corners: [
+          { x: 120, y: 210 }, { x: 180, y: 210 }, { x: 180, y: 230 }, { x: 120, y: 230 },
+        ] }]);
+        options.onClues(result, [{ box: 0, number: '1', corners: [
+          { x: 140, y: 240 }, { x: 200, y: 240 }, { x: 200, y: 260 }, { x: 140, y: 260 },
+        ] }]);
+        return result;
+      };
+    });
+    await page.locator('#startScanBtn').click();
+    await page.waitForFunction(() => document.getElementById('scanStatus').textContent.includes('first Across'));
+    assert.equal(await page.locator('#scanPanel').evaluate(el => getComputedStyle(el).position), 'sticky');
+    await tap(0.1, 0.33);
+    await tap(0.55, 0.33);
+    await page.waitForFunction(() => window.ocrCalls === 1 &&
+      document.getElementById('scanActionBtn').textContent === 'Use these clues');
+    assert.equal(await page.locator('#review').isVisible(), true);
+    assert.equal(await page.locator('#scanReviewGridBtn').isVisible(), true);
+    assert.match(await page.locator('#scanStatus').textContent(), /Check the grid and extracted clues/);
+    const marked = await page.evaluate(() => ({
+      count: clueMarks.length,
+      source: [...cluesPhotoCanvas.getContext('2d').getImageData(160, 250, 1, 1).data],
+      visible: [...document.getElementById('cluesCanvas').getContext('2d').getImageData(160, 250, 1, 1).data],
+    }));
+    assert.equal(marked.count, 1);
+    assert.notDeepEqual(marked.visible, marked.source);
+    await page.locator('#undoBoxBtn').click();
+    assert.equal(await page.evaluate(() => clueMarks.length), 0);
+    console.log('PASS automatic grid, guided boxes and OCR workflow');
+
+    await page.reload();
+    await page.locator('#galleryInput').setInputFiles(path.join(root, 'sample', '20260913_102121.jpg'));
+    await page.locator('#cluesGallery').setInputFiles(path.join(root, 'sample', '20261025_101902.jpg'));
+    await page.waitForFunction(() => !document.getElementById('startScanBtn').disabled);
+    await page.evaluate(() => {
+      window.gridStarted = false;
+      window.detectGrid = (photo) => new Promise((resolve) => {
+        window.gridStarted = true;
+        window.finishGrid = () => resolve({
+          rows: 3, cols: 3, blackCells: Array.from({ length: 3 }, () => [false, false, false]),
+          debugCanvas: photo,
+        });
+      });
+    });
+    await page.locator('#startScanBtn').click();
+    await page.waitForFunction(() => window.gridStarted);
+    await page.locator('#scanCancelBtn').click();
+    await page.evaluate(() => window.finishGrid());
+    await page.waitForTimeout(100);
+    assert.equal(await page.locator('#clues').isVisible(), false);
+    assert.match(await page.locator('#scanStatus').textContent(), /cancelled/i);
+    assert.equal(await page.locator('#startScanBtn').isEnabled(), true);
+    assert.deepEqual(errors, []);
+    console.log('PASS cancellation discards a late grid result');
+
+    await page.reload();
+    await page.locator('#galleryInput').setInputFiles(path.join(root, 'sample', '20260913_102121.jpg'));
+    await page.waitForFunction(() => !document.getElementById('manualGridBtn').disabled);
+    await page.evaluate(() => {
+      window.detectGrid = async (photo) => ({
+        rows: 3, cols: 3, blackCells: Array.from({ length: 3 }, () => [false, false, false]),
+        debugCanvas: photo,
+      });
+    });
+    await page.locator('#manualGridBtn').click();
+    await page.locator('#fullBtn').click();
+    await page.waitForFunction(() => document.getElementById('scanActionBtn').textContent === 'Continue to clues');
+    assert.equal(await page.locator('#scanSkipBtn').isVisible(), true);
+    await page.locator('#scanSkipBtn').click();
+    assert.equal(await page.locator('#result').isVisible(), true);
+    console.log('PASS manual grid review and skip decision');
+
+    await page.reload();
+    await page.locator('#galleryInput').setInputFiles(path.join(root, 'sample', '20260913_102121.jpg'));
+    await page.locator('#cluesGallery').setInputFiles(path.join(root, 'sample', '20261025_101902.jpg'));
+    await page.waitForFunction(() => !document.getElementById('startScanBtn').disabled);
+    await page.evaluate(() => {
+      window.detectGrid = async (photo) => ({
+        rows: 3, cols: 3, blackCells: Array.from({ length: 3 }, () => [false, false, false]),
+        debugCanvas: photo,
+      });
+      window.autoDetectClueBoxes = async () => null;
+    });
+    await page.locator('#startScanBtn').click();
+    await page.waitForFunction(() => document.getElementById('scanStatus').textContent.includes('first Across'));
+    await tap(0.1, 0.33);
+    await tap(0.55, 0.33);
+    await page.waitForFunction(() => document.getElementById('scanStatus').textContent.includes('Could not measure'));
+    assert.equal(await page.locator('#scanActionBtn').textContent(), 'Extract clues');
+    assert.equal(await page.locator('#startScanBtn').isEnabled(), true);
+    console.log('PASS failed detection offers manual extraction');
+
+    await page.evaluate(() => {
+      window.autoDetectClueBoxes = (photo) => new Promise((resolve) => {
+        window.boxesStarted = true;
+        window.finishBoxes = () => resolve({ canvas: photo, boxes: [{
+          direction: 'across', split: 0.05, corners: {
+            tl: { x: 100, y: 200 }, tr: { x: 300, y: 200 },
+            br: { x: 300, y: 500 }, bl: { x: 100, y: 500 },
+          },
+        }] });
+      });
+    });
+    await page.locator('#autoBoxesBtn').click();
+    await tap(0.1, 0.33);
+    await tap(0.55, 0.33);
+    await page.waitForFunction(() => window.boxesStarted);
+    assert.equal(await page.locator('#cluesRotateBtn').isDisabled(), true);
+    await page.locator('#scanCancelBtn').click();
+    await page.evaluate(() => window.finishBoxes());
+    await page.waitForFunction(() => document.getElementById('scanStatus').textContent.includes('Scan cancelled'));
+    assert.equal(await page.locator('.clue-box-row').count(), 0);
+    console.log('PASS cancellation discards a late manual box result');
+
+    await page.reload();
+    await page.locator('#galleryInput').setInputFiles(path.join(root, 'sample', '20260913_102121.jpg'));
+    await page.locator('#cluesGallery').setInputFiles(path.join(root, 'sample', '20261025_101902.jpg'));
+    await page.waitForFunction(() => !document.getElementById('startScanBtn').disabled);
+    await page.evaluate(() => {
+      window.detectGrid = async (photo) => ({
+        rows: 3, cols: 3, blackCells: Array.from({ length: 3 }, () => [false, false, false]),
+        debugCanvas: photo,
+      });
+      window.autoDetectClueBoxes = async (photo) => ({
+        canvas: photo,
+        boxes: [{ direction: 'across', split: 0.05, corners: {
+          tl: { x: 100, y: 200 }, tr: { x: 300, y: 200 },
+          br: { x: 300, y: 500 }, bl: { x: 100, y: 500 },
+        } }],
+      });
+      window.recognizeClueBoxes = async (photo, boxes, progress, expected, options) => {
+        options.onClues({ across: { 1: 'Partial clue' }, down: {} }, [{ box: 0, number: '1', corners: [
+          { x: 140, y: 240 }, { x: 200, y: 240 }, { x: 200, y: 260 }, { x: 140, y: 260 },
+        ] }]);
+        await new Promise((resolve, reject) => {
+          options.signal.addEventListener('abort', () => reject(new DOMException('Cancelled', 'AbortError')));
+        });
+      };
+    });
+    await page.locator('#startScanBtn').click();
+    await page.waitForFunction(() => document.getElementById('scanStatus').textContent.includes('first Across'));
+    await tap(0.1, 0.33);
+    await tap(0.55, 0.33);
+    await page.waitForFunction(() => document.getElementById('cancelExtractBtn').hidden === false);
+    await page.locator('#scanCancelBtn').click();
+    await page.waitForFunction(() => document.getElementById('scanStatus').textContent.includes('keeping the clues'));
+    assert.equal(await page.locator('#scanActionBtn').textContent(), 'Use these clues');
+    assert.equal(await page.locator('#cluesResultList textarea').first().inputValue(), 'Partial clue');
+    assert.equal(await page.evaluate(() => clueMarks.length), 1);
+    console.log('PASS OCR cancellation keeps partial clues available');
+
+    await page.goto(`http://127.0.0.1:${server.address().port}/test/harness.html`);
+    const projection = await page.evaluate(async () => {
+      const photo = document.createElement('canvas');
+      photo.width = 800; photo.height = 600;
+      const corners = { tl: { x: 80, y: 60 }, tr: { x: 650, y: 100 },
+        br: { x: 700, y: 520 }, bl: { x: 40, y: 480 } };
+      const width = Math.round(Math.max(Math.hypot(570, 40), Math.hypot(660, 40)));
+      const height = Math.round(Math.max(Math.hypot(40, 420), Math.hypot(50, 420)));
+      const scale = Math.min(2, 1000 / width);
+      const warped = await warpAndEnhanceQuad(photo, corners);
+      const points = [
+        warped.toSource({ x: 20, y: 20 }),
+        warped.toSource({ x: 20 + (width - 1) * scale, y: 20 }),
+        warped.toSource({ x: 20 + (width - 1) * scale, y: 20 + (height - 1) * scale }),
+        warped.toSource({ x: 20, y: 20 + (height - 1) * scale }),
+      ];
+      const originalSlope = window.estimateTextSlope;
+      window.estimateTextSlope = () => 0.04;
+      const deskewed = deskewWarped(warped.canvas, warped.splitLine);
+      window.estimateTextSlope = originalSlope;
+      const p = { x: 200, y: 300 };
+      const theta = -Math.atan(0.04);
+      const dx = p.x - warped.canvas.width / 2, dy = p.y - warped.canvas.height / 2;
+      const moved = { x: dx * Math.cos(theta) - dy * Math.sin(theta) + deskewed.canvas.width / 2,
+        y: dx * Math.sin(theta) + dy * Math.cos(theta) + deskewed.canvas.height / 2 };
+      return { points, expected: Object.values(corners), restored: deskewed.toOriginal(moved), p };
+    });
+    for (let i = 0; i < projection.points.length; i++) {
+      assert.ok(Math.hypot(projection.points[i].x - projection.expected[i].x,
+        projection.points[i].y - projection.expected[i].y) < 0.1);
+    }
+    assert.ok(Math.hypot(projection.restored.x - projection.p.x, projection.restored.y - projection.p.y) < 0.01);
+    console.log('PASS highlights map back through perspective and deskew');
+    const parsed = await page.evaluate(() => parseClueWords([
+      { text: '1', x0: 10, x1: 20, y0: 10, y1: 20 },
+      { text: 'First line', x0: 60, x1: 150, y0: 10, y1: 20 },
+      { text: 'continued (5)', x0: 60, x1: 170, y0: 25, y1: 35 },
+      { text: '2', x0: 10, x1: 20, y0: 45, y1: 55 },
+      { text: 'Next clue (4)', x0: 60, x1: 160, y0: 45, y1: 55 },
+    ], { top: { x: 50, y: 0 }, bottom: { x: 50, y: 100 } }));
+    assert.deepEqual(parsed.map(c => [c.number, c.marks.length]), [['1', 2], ['2', 1]]);
+    assert.equal(parsed[0].marks[0].x0, 10);
+    assert.equal(parsed[0].marks[1].x0, 60);
+    assert.equal(parsed[0].text, 'First line continued (5)');
+    console.log('PASS wrapped clues highlight their recognized lines');
+
+    if (process.argv.includes('--real')) {
+      await page.goto(`http://127.0.0.1:${server.address().port}/`);
+      const photos = path.join(process.env.USERPROFILE, 'Pictures', 'xword');
+      await page.locator('#galleryInput').setInputFiles(path.join(photos, '20261004_091046.jpg'));
+      await page.locator('#cluesGallery').setInputFiles(path.join(photos, '20261004_091051.jpg'));
+      await page.waitForFunction(() => !document.getElementById('startScanBtn').disabled);
+      await page.locator('#startScanBtn').click();
+      await page.waitForFunction(() => document.getElementById('scanStatus').textContent.includes('first Across'),
+        null, { timeout: 60000 });
+      await tap(231 / 1200, 391 / 1200);
+      await tap(675 / 1200, 397 / 1200);
+      await page.waitForFunction(() => clueMarks.length > 0, null, { timeout: 180000 });
+      assert.notEqual(await page.locator('#scanActionBtn').textContent(), 'Use these clues');
+      await page.waitForFunction(() => document.getElementById('scanActionBtn').textContent === 'Use these clues',
+        null, { timeout: 300000 });
+      const result = await page.evaluate(() => {
+        const expected = gridClueNumbers(detection.rows, detection.cols, detection.blackCells);
+        const keys = ['across', 'down'];
+        return {
+          found: keys.reduce((n, k) => n + expected[k].filter(key => extractedClueText[k][key]).length, 0),
+          total: keys.reduce((n, k) => n + expected[k].length, 0),
+          marked: keys.reduce((n, k, i) => n + new Set(clueMarks.filter(m => m.box === i).map(m => m.number)).size, 0),
+          first: clueMarks.find(m => m.box === 0 && m.number === '1'),
+          width: cluesPhotoCanvas.width,
+          height: cluesPhotoCanvas.height,
+        };
+      });
+      assert.equal(result.found, 48);
+      assert.equal(result.total, 48);
+      assert.equal(result.marked, 48);
+      const firstX = result.first.corners.map(p => p.x);
+      const firstY = result.first.corners.map(p => p.y);
+      const x = 231 / 1200 * result.width, y = 391 / 1200 * result.height;
+      assert.ok(x >= Math.min(...firstX) - 30 && x <= Math.max(...firstX) + 30);
+      assert.ok(y >= Math.min(...firstY) - 30 && y <= Math.max(...firstY) + 30);
+      console.log('PASS real automatic scan: 48/48 clues found and highlighted');
+    }
   } finally {
     if (browser) await browser.close();
     await new Promise((resolve) => server.close(resolve));

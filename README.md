@@ -1,10 +1,18 @@
 # xwordsnap
 Mobile PWA: photograph an empty crossword grid, detect cells (no AI/OCR), and open it in html5-crossword-solver via a serialized URL
 
-For clue scanning, rotate the photo upright, select **Detect columns**, and tap
-the first Across and Down clue numbers. Check the detected boxes and number
-dividers before extracting text. You can also draw and adjust boxes manually.
-Detection uses the clue-column layout, not the presence of printed headings.
+Choose or photograph both the grid and clues, then select **Start scan**. The
+grid is detected automatically. Rotate the clue photo upright if necessary,
+then tap the first Across and Down clue numbers; the app detects the boxes and
+starts OCR. A pinned panel shows progress, cancellation and relevant choices.
+Recognized clue text is highlighted approximately on the photo as scanning
+proceeds; the highlight does not guarantee that the text was read correctly.
+Cancellation takes effect between processing operations; partially recognized
+clues are retained. Review the grid and clues before sharing.
+
+If detection fails, crop or rotate the grid, or draw and adjust clue boxes
+manually. Detection uses the clue-column layout, not printed headings. The
+manual grid setup and clue extraction controls also remain available.
 
 ## Develop
 

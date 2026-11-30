@@ -1,5 +1,5 @@
 /* global detectGrid, buildPuzzle, buildIpuz, gridClueNumbers, gridClueLengths, shareUrlFor, whenCvReady, recognizeClueBoxes, autoDetectClueBoxes, DEFAULT_SPLIT, splitLinePoints, splitHandlePoint, splitFromPoint */
-const APP_BUILD = 'v50 · 2026-11-30';
+const APP_BUILD = 'v51 · 2026-11-30';
 
 let detection = null;
 let photoCanvas = null;   // downscaled source image
@@ -92,6 +92,7 @@ function beginGuidedSelection() {
   applyCluesView();
   setScanPhase('select');
   clueStarts = {};
+  clueMarkerUndo = null;
   $('autoBoxesBtn').textContent = 'Cancel detection';
   setCluesStatus('Check the clue photo is upright, then touch the first Across clue number.');
   drawCluesCanvas();
@@ -479,6 +480,7 @@ let clueMarks = [];               // recognized text polygons in photo coordinat
 let clueMarksKey = '';
 let clueStarts = null;            // selected first clue numbers while guiding detection
 let clueStartPointer = null;
+let clueMarkerUndo = null;
 let clueDetectionId = 0;
 let clueDetectionRunning = false;
 
@@ -523,6 +525,7 @@ function resetCluesUiState() {
   clueDetectionId++;
   clueStarts = null;
   clueStartPointer = null;
+  clueMarkerUndo = null;
   $('autoBoxesBtn').textContent = 'Detect columns';
   clueBoxes = [];
   selectedBoxIndex = null;
@@ -574,6 +577,7 @@ $('autoBoxesBtn').addEventListener('click', () => {
     setScanPhase('manual');
   }
   clueStarts = {};
+  clueMarkerUndo = null;
   $('autoBoxesBtn').textContent = 'Cancel detection';
   setCluesStatus('Rotate the photo upright, then touch the first Across clue number.');
   drawCluesCanvas();
@@ -645,9 +649,10 @@ function drawCluesCanvas() {
   canvas.width = cluesPhotoCanvas.width;
   canvas.height = cluesPhotoCanvas.height;
   renderCluesScene(canvas.getContext('2d'), true);
-  const startsReady = !!(clueStarts && clueStarts.across && clueStarts.down);
+  const startsReady = !!(clueStarts && clueStarts.across && clueStarts.down && !clueStartPointer);
   $('confirmStartsBtn').hidden = !startsReady;
   $('scanConfirmStartsBtn').hidden = !startsReady;
+  $('undoMarkerBtn').hidden = !clueStarts || !clueMarkerUndo || !!clueStartPointer;
 }
 
 // Draws the photo + box outlines (and optionally selection handles) onto any
@@ -891,6 +896,47 @@ const cluesView = { scale: 1, tx: 0, ty: 0 };
 const cluesPointers = new Map();     // pointerId -> client position
 let cluesGesture = null;             // start state of the current pinch
 let cluesGestureActive = false;      // stays true until every finger lifts
+let cluesPanMode = false;
+let cluesScrollMode = false;
+let cluesPanPointer = null;
+
+function cancelClueStartDrag() {
+  if (!clueStartPointer || !clueStarts) return;
+  const { key, previous } = clueStartPointer;
+  if (previous) clueStarts[key] = previous;
+  else delete clueStarts[key];
+  clueStartPointer = null;
+}
+
+function setCluesInteractionMode(pan, scroll) {
+  cluesPanMode = pan;
+  cluesScrollMode = scroll;
+  $('cluesPanModeBtn').setAttribute('aria-pressed', String(cluesPanMode));
+  $('cluesScrollModeBtn').setAttribute('aria-pressed', String(cluesScrollMode));
+  $('cluesCanvas').classList.toggle('scroll-mode', cluesScrollMode);
+  cancelClueStartDrag();
+  cluesPanPointer = null;
+  resizeState = null;
+  splitDrag = null;
+  clueBoxDragStart = null;
+  hideMagnifier();
+  if (cluesPhotoCanvas) drawCluesCanvas();
+}
+
+$('cluesPanModeBtn').addEventListener('click', () => setCluesInteractionMode(!cluesPanMode, false));
+$('cluesScrollModeBtn').addEventListener('click', () => setCluesInteractionMode(false, !cluesScrollMode));
+
+$('undoMarkerBtn').addEventListener('click', () => {
+  if (!clueStarts || !clueMarkerUndo) return;
+  const { key, previous } = clueMarkerUndo;
+  if (previous) clueStarts[key] = previous;
+  else delete clueStarts[key];
+  clueMarkerUndo = null;
+  drawCluesCanvas();
+  setCluesStatus(!clueStarts.across ? 'Touch the first Across clue number.' :
+    !clueStarts.down ? 'Now touch the first Down clue number. Drag a marker to adjust it.' :
+    'Drag either marker to adjust, then tap “Confirm positions”.');
+});
 
 function setCluesView(scale, mid, content) {
   cluesView.scale = Math.min(Math.max(scale, 1), 8);
@@ -936,6 +982,7 @@ function updateCluesGesture() {
 function endCluesPointer(e) {
   cluesPointers.delete(e.pointerId);
   if (cluesPointers.size < 2) cluesGesture = null;
+  else if (cluesGestureActive) startCluesGesture();
   if (!cluesGestureActive) return false;
   if (cluesPointers.size === 0) cluesGestureActive = false;
   return true;
@@ -957,7 +1004,7 @@ function cluesCanvasPoint(e) {
 }
 
 $('cluesCanvas').addEventListener('pointerdown', (e) => {
-  if (!cluesPhotoCanvas || clueDetectionRunning || extractAbort) return;
+  if (!cluesPhotoCanvas || clueDetectionRunning || extractAbort || cluesScrollMode) return;
   e.preventDefault();
   const canvas = e.target;
   canvas.setPointerCapture(e.pointerId);
@@ -968,7 +1015,8 @@ $('cluesCanvas').addEventListener('pointerdown', (e) => {
     resizeState = null;
     splitDrag = null;
     clueBoxDragStart = null;
-    clueStartPointer = null;
+    cancelClueStartDrag();
+    cluesPanPointer = null;
     hideMagnifier();
     cluesGestureActive = true;
     startCluesGesture();
@@ -976,6 +1024,11 @@ $('cluesCanvas').addEventListener('pointerdown', (e) => {
     return;
   }
   if (cluesGestureActive) return;
+
+  if (cluesPanMode) {
+    cluesPanPointer = { id: e.pointerId, x: e.clientX, y: e.clientY, tx: cluesView.tx, ty: cluesView.ty };
+    return;
+  }
 
   const p = cluesCanvasPoint(e);
 
@@ -994,7 +1047,8 @@ $('cluesCanvas').addEventListener('pointerdown', (e) => {
     } else if (!clueStarts.across) key = 'across';
     else if (!clueStarts.down) key = 'down';
     else key = near.k;
-    clueStartPointer = { id: e.pointerId, key, dx, dy };
+    const previous = clueStarts[key] ? { ...clueStarts[key] } : null;
+    clueStartPointer = { id: e.pointerId, key, dx, dy, previous };
     clueStarts[key] = { x: p.x + dx, y: p.y + dy };
     drawCluesCanvas();
     updateMagnifier(clueStarts[key], e.clientX, e.clientY, START_LOUPE_ZOOM);
@@ -1035,9 +1089,16 @@ $('cluesCanvas').addEventListener('pointerdown', (e) => {
   drawCluesCanvas();
 });
 $('cluesCanvas').addEventListener('pointermove', (e) => {
-  if (cluesPointers.has(e.pointerId)) cluesPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (!cluesPointers.has(e.pointerId)) return;
+  cluesPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
   if (cluesGestureActive) {
     if (cluesGesture && cluesPointers.size >= 2) updateCluesGesture();
+    return;
+  }
+  if (cluesPanPointer && cluesPanPointer.id === e.pointerId) {
+    cluesView.tx = cluesPanPointer.tx + e.clientX - cluesPanPointer.x;
+    cluesView.ty = cluesPanPointer.ty + e.clientY - cluesPanPointer.y;
+    applyCluesView();
     return;
   }
   const p = cluesCanvasPoint(e);
@@ -1085,8 +1146,14 @@ $('cluesCanvas').addEventListener('pointermove', (e) => {
   drawCluesCanvas();
 });
 $('cluesCanvas').addEventListener('pointerup', (e) => {
+  if (!cluesPointers.has(e.pointerId)) return;
   if (endCluesPointer(e)) return;
+  if (cluesPanPointer && cluesPanPointer.id === e.pointerId) {
+    cluesPanPointer = null;
+    return;
+  }
   if (clueStarts && clueStartPointer && clueStartPointer.id === e.pointerId) {
+    clueMarkerUndo = { key: clueStartPointer.key, previous: clueStartPointer.previous };
     clueStartPointer = null;
     hideMagnifier();
     drawCluesCanvas();
@@ -1140,13 +1207,15 @@ $('confirmStartsBtn').addEventListener('click', () => {
 });
 
 $('cluesCanvas').addEventListener('pointercancel', (e) => {
+  if (!cluesPointers.has(e.pointerId)) return;
   endCluesPointer(e);
   // Touch drags can be cancelled by the OS (e.g. a scroll gesture taking
   // over) — make sure we don't get stuck with a phantom drag or loupe.
   resizeState = null;
   splitDrag = null;
   clueBoxDragStart = null;
-  clueStartPointer = null;
+  cancelClueStartDrag();
+  cluesPanPointer = null;
   hideMagnifier();
   drawCluesCanvas();
 });

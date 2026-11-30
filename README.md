@@ -5,6 +5,12 @@ Choose or photograph both the grid and clues, then select **Start scan**. The
 grid is detected automatically. Rotate the clue photo upright if necessary,
 then touch and hold the first Across and Down clue numbers (a zoomed loupe helps position each marker; drag to reposition) and confirm; the app detects the boxes and
 starts OCR. A pinned panel shows progress, cancellation and relevant choices.
+Pinch to zoom and drag with two fingers to pan. Turn on **Pan/zoom mode** to
+pan with one finger without editing markers or boxes; turn it off to edit.
+Swipe the strip beside the clue photo to scroll the page without editing.
+Turn on **Scroll page mode** to scroll the page by swiping over the image;
+pinching in this mode zooms the page rather than the image. Turn it off to edit.
+**Undo marker** reverses the most recent marker placement or adjustment.
 Recognized clue text is highlighted approximately on the photo as scanning
 proceeds; the highlight does not guarantee that the text was read correctly.
 Cancellation takes effect between processing operations; partially recognized

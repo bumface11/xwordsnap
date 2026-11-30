@@ -82,7 +82,15 @@
 
     <section id="clues" class="step" hidden>
       <h2><span class="step-num">3</span> Scan the clues</h2>
-      <div id="cluesViewport"><canvas id="cluesCanvas"></canvas></div>
+      <div class="btn-row">
+        <button id="cluesPanModeBtn" class="secondary" type="button" aria-pressed="false">Pan/zoom mode</button>
+        <button id="cluesScrollModeBtn" class="secondary" type="button" aria-pressed="false">Scroll page mode</button>
+        <button id="undoMarkerBtn" class="secondary" type="button" hidden>Undo marker</button>
+      </div>
+      <div class="clues-image-row">
+        <div id="cluesViewport"><canvas id="cluesCanvas"></canvas></div>
+        <div class="clues-scroll-rail" aria-hidden="true"><span>Scroll</span></div>
+      </div>
       <div class="btn-row">
         <button id="confirmStartsBtn" hidden>Confirm positions</button>
         <button id="autoBoxesBtn" title="Select the first clue number in each column">Detect columns</button>
@@ -90,7 +98,7 @@
         <button id="undoBoxBtn" class="secondary">Undo last box</button>
         <button id="cluesZoomResetBtn" class="secondary">Reset zoom</button>
       </div>
-      <p class="hint">Rotate the photo so the clue text is upright. Tap “Detect columns”, then touch and hold the first Across clue number and the first Down clue number — a zoomed loupe appears beside your finger; slide to position the marker precisely, drag a marker to move it, then tap “Confirm positions”. Yellow highlights mark recognized clue text as it is scanned; pinch to zoom and drag with two fingers to pan. Check and adjust the resulting boxes and number dividers. Alternatively, drag with one finger to draw a box around each column of clue text, then drag its corner handles to trace any skew — each box is straightened and enhanced individually before OCR. Drag the red dashed line (or its handle) so only the clue numbers are to its left; each number there starts a new clue. Choose its direction, then extract. Draw more boxes for more columns.</p>
+      <p class="hint">Rotate the photo so the clue text is upright. Tap “Detect columns”, then touch and hold the first Across clue number and the first Down clue number — a zoomed loupe appears beside your finger; slide to position the marker precisely, drag a marker to move it, then tap “Confirm positions”. Use “Undo marker” to reverse the last placement or adjustment. Pinch to zoom and drag with two fingers to pan. Swipe the strip beside the image to scroll the page. Turn on “Pan/zoom mode” to pan the image with one finger, or “Scroll page mode” to swipe over the image to scroll the page. Turn the active mode off to edit again. In scroll mode, pinch zooms the page rather than the image. Yellow highlights mark recognized clue text as it is scanned. Check and adjust the resulting boxes and number dividers. Alternatively, drag with one finger to draw a box around each column of clue text, then drag its corner handles to trace any skew — each box is straightened and enhanced individually before OCR. Drag the red dashed line (or its handle) so only the clue numbers are to its left; each number there starts a new clue. Choose its direction, then extract. Draw more boxes for more columns.</p>
       <div id="cluesBoxList"></div>
       <div class="btn-row">
         <button id="extractCluesBtn">Extract clues (OCR)</button>

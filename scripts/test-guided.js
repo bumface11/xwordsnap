@@ -55,10 +55,11 @@ const types = {
 
     await button.click();
     assert.match(await status.textContent(), /first Across clue number/);
-    await tap(0.1, 0.33);
+    await tap(0.55, 0.33);
     assert.match(await status.textContent(), /first Down clue number/);
-    await tap(0.05, 0.33);
-    assert.match(await status.textContent(), /right of Across/);
+    await tap(0.1, 0.33);
+    await page.locator('#confirmStartsBtn').click();
+    assert.match(await status.textContent(), /right of the Across/);
     assert.equal(await page.evaluate(() => window.guidedCalls.length), 0);
     await button.click();
     assert.match(await status.textContent(), /cancelled/);
@@ -67,6 +68,8 @@ const types = {
     await button.click();
     await tap(0.1, 0.33);
     await tap(0.55, 0.33);
+    assert.equal(await page.evaluate(() => window.guidedCalls.length), 0);
+    await page.locator('#confirmStartsBtn').click();
     await page.waitForFunction(() => window.guidedCalls.length === 1);
     await page.waitForFunction(() => document.querySelectorAll('.clue-box-row').length === 2);
     const calls = await page.evaluate(() => window.guidedCalls);
@@ -112,10 +115,25 @@ const types = {
     await page.locator('#startScanBtn').click();
     await page.waitForFunction(() => document.getElementById('scanStatus').textContent.includes('first Across'));
     assert.equal(await page.locator('#scanPanel').evaluate(el => getComputedStyle(el).position), 'sticky');
-    await tap(0.1, 0.33);
+    assert.equal(await page.locator('#scanConfirmStartsBtn').isVisible(), false);
     await tap(0.55, 0.33);
+    assert.equal(await page.locator('#scanConfirmStartsBtn').isVisible(), false);
+    await tap(0.1, 0.33);
+    assert.equal(await page.locator('#scanConfirmStartsBtn').isVisible(), true);
+    await page.locator('#scanConfirmStartsBtn').click();
+    assert.match(await page.locator('#scanStatus').textContent(), /right of the Across/);
+    assert.equal(await page.evaluate(() => window.ocrCalls), 0);
+    await page.locator('#scanRotateBtn').click();
+    assert.equal(await page.locator('#scanConfirmStartsBtn').isVisible(), false);
+    await tap(0.1, 0.33);
+    assert.equal(await page.locator('#scanConfirmStartsBtn').isVisible(), false);
+    await tap(0.55, 0.33);
+    assert.equal(await page.locator('#scanConfirmStartsBtn').isVisible(), true);
+    assert.equal(await page.evaluate(() => window.ocrCalls), 0);
+    await page.locator('#scanConfirmStartsBtn').click();
     await page.waitForFunction(() => window.ocrCalls === 1 &&
       document.getElementById('scanActionBtn').textContent === 'Use these clues');
+    assert.equal(await page.locator('#scanConfirmStartsBtn').isVisible(), false);
     assert.equal(await page.locator('#review').isVisible(), true);
     assert.equal(await page.locator('#scanReviewGridBtn').isVisible(), true);
     assert.match(await page.locator('#scanStatus').textContent(), /Check the grid and extracted clues/);
@@ -187,6 +205,7 @@ const types = {
     await page.waitForFunction(() => document.getElementById('scanStatus').textContent.includes('first Across'));
     await tap(0.1, 0.33);
     await tap(0.55, 0.33);
+    await page.locator('#scanConfirmStartsBtn').click();
     await page.waitForFunction(() => document.getElementById('scanStatus').textContent.includes('Could not measure'));
     assert.equal(await page.locator('#scanActionBtn').textContent(), 'Extract clues');
     assert.equal(await page.locator('#startScanBtn').isEnabled(), true);
@@ -206,6 +225,7 @@ const types = {
     await page.locator('#autoBoxesBtn').click();
     await tap(0.1, 0.33);
     await tap(0.55, 0.33);
+    await page.locator('#scanConfirmStartsBtn').click();
     await page.waitForFunction(() => window.boxesStarted);
     assert.equal(await page.locator('#cluesRotateBtn').isDisabled(), true);
     await page.locator('#scanCancelBtn').click();
@@ -243,6 +263,7 @@ const types = {
     await page.waitForFunction(() => document.getElementById('scanStatus').textContent.includes('first Across'));
     await tap(0.1, 0.33);
     await tap(0.55, 0.33);
+    await page.locator('#scanConfirmStartsBtn').click();
     await page.waitForFunction(() => document.getElementById('cancelExtractBtn').hidden === false);
     await page.locator('#scanCancelBtn').click();
     await page.waitForFunction(() => document.getElementById('scanStatus').textContent.includes('keeping the clues'));
@@ -308,6 +329,7 @@ const types = {
         null, { timeout: 60000 });
       await tap(231 / 1200, 391 / 1200);
       await tap(675 / 1200, 397 / 1200);
+      await page.locator('#scanConfirmStartsBtn').click();
       await page.waitForFunction(() => clueMarks.length > 0, null, { timeout: 180000 });
       assert.notEqual(await page.locator('#scanActionBtn').textContent(), 'Use these clues');
       await page.waitForFunction(() => document.getElementById('scanActionBtn').textContent === 'Use these clues',

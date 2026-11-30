@@ -1,5 +1,5 @@
 /* global detectGrid, buildPuzzle, buildIpuz, gridClueNumbers, shareUrlFor, whenCvReady, recognizeClueBoxes, autoDetectClueBoxes, DEFAULT_SPLIT, splitLinePoints, splitHandlePoint, splitFromPoint */
-const APP_BUILD = 'v46 · 2026-11-30';
+const APP_BUILD = 'v47 · 2026-11-30';
 
 let detection = null;
 let photoCanvas = null;   // downscaled source image
@@ -68,6 +68,7 @@ function cancelScan() {
 }
 
 $('scanCancelBtn').addEventListener('click', cancelScan);
+$('scanConfirmStartsBtn').addEventListener('click', () => $('confirmStartsBtn').click());
 $('scanRotateBtn').addEventListener('click', () => $('cluesRotateBtn').click());
 $('scanReviewGridBtn').addEventListener('click', () =>
   $('review').scrollIntoView({ behavior: 'smooth', block: 'start' }));
@@ -644,7 +645,9 @@ function drawCluesCanvas() {
   canvas.width = cluesPhotoCanvas.width;
   canvas.height = cluesPhotoCanvas.height;
   renderCluesScene(canvas.getContext('2d'), true);
-  $('confirmStartsBtn').hidden = !(clueStarts && clueStarts.across && clueStarts.down);
+  const startsReady = !!(clueStarts && clueStarts.across && clueStarts.down);
+  $('confirmStartsBtn').hidden = !startsReady;
+  $('scanConfirmStartsBtn').hidden = !startsReady;
 }
 
 // Draws the photo + box outlines (and optionally selection handles) onto any

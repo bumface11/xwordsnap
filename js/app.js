@@ -1,5 +1,5 @@
 /* global detectGrid, buildPuzzle, buildIpuz, gridClueNumbers, gridClueLengths, shareUrlFor, whenCvReady, recognizeClueBoxes, autoDetectClueBoxes, DEFAULT_SPLIT, splitLinePoints, splitHandlePoint, splitFromPoint */
-const APP_BUILD = 'v48 · 2026-11-30';
+const APP_BUILD = 'v50 · 2026-11-30';
 
 let detection = null;
 let photoCanvas = null;   // downscaled source image

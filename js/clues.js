@@ -258,8 +258,13 @@ function repairClueNumbers(clues, expected) {
 
 function repairClueEnumeration(text, slotLength) {
   if (!Number.isInteger(slotLength) || slotLength < 1) return text;
-  const match = text.match(/(^|\s)(\(?\s*\d+(?:[\s,]+\d+)*\s*\)?)([.,]?)\s*$/);
-  if (!match) return text;
+  let match = text.match(/(^|\s)(\(?\s*\d+(?:[\s,]+\d+)*\s*\)?)([.,]?)\s*$/);
+  if (!match) {
+    const attached = text.match(/(\(\s*\d+(?:[\s,]+\d+)*\s*\)?|\d+(?:[\s,]+\d+)*\s*\))([.,]?)\s*$/);
+    if (!attached || !/[a-z)]/i.test(text[attached.index - 1] || '')) return text;
+    match = [attached[0], ' ', attached[1], attached[2]];
+    match.index = attached.index;
+  }
   const prefix = text.slice(0, match.index);
   if (!match[2].trimStart().startsWith('(') && /\b(?:see|with|and)\s*$/i.test(prefix)) return text;
   const groups = match[2].match(/\d+/g);
@@ -549,7 +554,9 @@ async function recognizeClueBoxes(sourceCanvas, boxes, onProgress, expected = nu
     if (!clues.length) clues = parseClueLines(wordsToText(words));
     return repairClueNumbers(clues, expected && expected[direction]).map((clue) => ({
       ...clue,
-      text: repairClueEnumeration(clue.text, slotLengths && slotLengths[direction] && slotLengths[direction][clue.number]),
+      text: repairClueEnumeration(
+        /^\p{Ll}/u.test(clue.text) ? `_____ ${clue.text}` : clue.text,
+        slotLengths && slotLengths[direction] && slotLengths[direction][clue.number]),
     }));
   };
   const scan = { across: [], down: [] };

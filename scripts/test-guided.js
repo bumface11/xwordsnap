@@ -335,6 +335,9 @@ const types = {
         ['Example (3-4)', 7], ['Example 15', undefined], ['Example', 6],
         ['2024 was the year 5', 5], ['Example (15)', 6], ['See 5', 5],
         ['With 12', 12], ['See (5', 5],
+        ['menu(4', 4], ['depiction8)', 8], ['1640s(3,7,6', 16],
+        ['Example(6,10)', 16], ['Example(3-4)', 7], ['it7', 7],
+        ['election)3,4)', 7], ['audiences)(5)', 5],
       ].map(([text, length]) => repairClueEnumeration(text, length));
       window.getOcrEngine = async () => ({});
       window.warpAndEnhanceQuad = async (canvas) => ({
@@ -372,11 +375,49 @@ const types = {
       'Example (3,12)', 'Example 1 5', 'Example 1,05',
       'Example (3-4)', 'Example 15', 'Example', '2024 was the year (5)',
       'Example (15)', 'See 5', 'With 12', 'See (5)',
+      'menu (4)', 'depiction (8)', '1640s (3,7,6)',
+      'Example (6,10)', 'Example(3-4)', 'it7',
+      'election) (3,4)', 'audiences) (5)',
     ]);
     assert.deepEqual(enumeration.result.across, { 1: 'Example (1,3)', 4: 'Other (2)' });
     assert.deepEqual(enumeration.partial[0], enumeration.result);
     assert.deepEqual(enumeration.fallback.down, { 1: 'Other (1,2)' });
     console.log('PASS grid slot lengths and OCR enumeration recovery');
+
+    const leadingBlanks = await page.evaluate(async () => {
+      window.ocrWords = async (canvas, splitLine, progress, onWords) => {
+        const words = [
+          { text: '1', x0: 10, x1: 20, y0: 10, y1: 20 },
+          { text: 'can come from grapes (6)', x0: 60, x1: 200, y0: 10, y1: 20 },
+          { text: '2', x0: 10, x1: 20, y0: 40, y1: 50 },
+          { text: '_____ is already present (4)', x0: 60, x1: 200, y0: 40, y1: 50 },
+          { text: '3', x0: 10, x1: 20, y0: 70, y1: 80 },
+          { text: 'Uppercase clue (5)', x0: 60, x1: 200, y0: 70, y1: 80 },
+          { text: '4', x0: 10, x1: 20, y0: 100, y1: 110 },
+          { text: 'élan (4)', x0: 60, x1: 200, y0: 100, y1: 110 },
+        ];
+        onWords(words);
+        onWords(words);
+        return words;
+      };
+      const partial = [];
+      const result = await recognizeClueBoxes(document.createElement('canvas'), [{ direction: 'across' }], null,
+        null, { onClues: (clues) => partial.push(clues) });
+      window.ocrWords = async () => [
+        { text: '1 water in the Lake District (5)', x0: 60, x1: 200, y0: 10, y1: 20 },
+      ];
+      const fallback = await recognizeClueBoxes(document.createElement('canvas'), [{ direction: 'down' }], null);
+      return { result, partial, fallback };
+    });
+    assert.deepEqual(leadingBlanks.result.across, {
+      1: '_____ can come from grapes (6)',
+      2: '_____ is already present (4)',
+      3: 'Uppercase clue (5)',
+      4: '_____ élan (4)',
+    });
+    assert.deepEqual(leadingBlanks.partial, [leadingBlanks.result, leadingBlanks.result, leadingBlanks.result]);
+    assert.deepEqual(leadingBlanks.fallback.down, { 1: '_____ water in the Lake District (5)' });
+    console.log('PASS lowercase clue starts receive a missing-word blank');
 
     if (process.argv.includes('--real')) {
       await page.goto(`http://127.0.0.1:${server.address().port}/`);

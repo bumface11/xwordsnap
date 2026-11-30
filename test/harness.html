@@ -53,7 +53,9 @@ window.runPair = async (gridUrl, cluesUrl, points, maskHeadings = false) => {
   out.boxes = auto.boxes.length;
   out.geometry = auto.boxes;
 
-  out.clues = await recognizeClueBoxes(auto.canvas, auto.boxes, null, out.expected);
+  out.clues = await recognizeClueBoxes(auto.canvas, auto.boxes, null, out.expected, {
+    slotLengths: gridClueLengths(grid.rows, grid.cols, grid.blackCells),
+  });
   lap('ocr');
   return out;
 };

@@ -55,10 +55,11 @@ const types = {
 
     await button.click();
     assert.match(await status.textContent(), /first Across clue number/);
-    await tap(0.1, 0.33);
+    await tap(0.55, 0.33);
     assert.match(await status.textContent(), /first Down clue number/);
-    await tap(0.05, 0.33);
-    assert.match(await status.textContent(), /right of Across/);
+    await tap(0.1, 0.33);
+    await page.locator('#confirmStartsBtn').click();
+    assert.match(await status.textContent(), /right of the Across/);
     assert.equal(await page.evaluate(() => window.guidedCalls.length), 0);
     await button.click();
     assert.match(await status.textContent(), /cancelled/);
@@ -67,6 +68,8 @@ const types = {
     await button.click();
     await tap(0.1, 0.33);
     await tap(0.55, 0.33);
+    assert.equal(await page.evaluate(() => window.guidedCalls.length), 0);
+    await page.locator('#confirmStartsBtn').click();
     await page.waitForFunction(() => window.guidedCalls.length === 1);
     await page.waitForFunction(() => document.querySelectorAll('.clue-box-row').length === 2);
     const calls = await page.evaluate(() => window.guidedCalls);
@@ -98,6 +101,7 @@ const types = {
       window.ocrCalls = 0;
       window.recognizeClueBoxes = async (photo, boxes, progress, expected, options) => {
         window.ocrCalls++;
+        window.ocrSlotLengths = options.slotLengths;
         const result = { across: { 1: 'Across clue' }, down: { 1: 'Down clue' } };
         progress(0.5, 'reading');
         options.onClues(result, [{ box: 0, number: '1', corners: [
@@ -112,10 +116,28 @@ const types = {
     await page.locator('#startScanBtn').click();
     await page.waitForFunction(() => document.getElementById('scanStatus').textContent.includes('first Across'));
     assert.equal(await page.locator('#scanPanel').evaluate(el => getComputedStyle(el).position), 'sticky');
-    await tap(0.1, 0.33);
+    assert.equal(await page.locator('#scanConfirmStartsBtn').isVisible(), false);
     await tap(0.55, 0.33);
+    assert.equal(await page.locator('#scanConfirmStartsBtn').isVisible(), false);
+    await tap(0.1, 0.33);
+    assert.equal(await page.locator('#scanConfirmStartsBtn').isVisible(), true);
+    await page.locator('#scanConfirmStartsBtn').click();
+    assert.match(await page.locator('#scanStatus').textContent(), /right of the Across/);
+    assert.equal(await page.evaluate(() => window.ocrCalls), 0);
+    await page.locator('#scanRotateBtn').click();
+    assert.equal(await page.locator('#scanConfirmStartsBtn').isVisible(), false);
+    await tap(0.1, 0.33);
+    assert.equal(await page.locator('#scanConfirmStartsBtn').isVisible(), false);
+    await tap(0.55, 0.33);
+    assert.equal(await page.locator('#scanConfirmStartsBtn').isVisible(), true);
+    assert.equal(await page.evaluate(() => window.ocrCalls), 0);
+    await page.locator('#scanConfirmStartsBtn').click();
     await page.waitForFunction(() => window.ocrCalls === 1 &&
       document.getElementById('scanActionBtn').textContent === 'Use these clues');
+    assert.deepEqual(await page.evaluate(() => window.ocrSlotLengths), {
+      across: { 1: 3, 4: 3, 5: 3 }, down: { 1: 3, 2: 3, 3: 3 },
+    });
+    assert.equal(await page.locator('#scanConfirmStartsBtn').isVisible(), false);
     assert.equal(await page.locator('#review').isVisible(), true);
     assert.equal(await page.locator('#scanReviewGridBtn').isVisible(), true);
     assert.match(await page.locator('#scanStatus').textContent(), /Check the grid and extracted clues/);
@@ -187,6 +209,7 @@ const types = {
     await page.waitForFunction(() => document.getElementById('scanStatus').textContent.includes('first Across'));
     await tap(0.1, 0.33);
     await tap(0.55, 0.33);
+    await page.locator('#scanConfirmStartsBtn').click();
     await page.waitForFunction(() => document.getElementById('scanStatus').textContent.includes('Could not measure'));
     assert.equal(await page.locator('#scanActionBtn').textContent(), 'Extract clues');
     assert.equal(await page.locator('#startScanBtn').isEnabled(), true);
@@ -206,6 +229,7 @@ const types = {
     await page.locator('#autoBoxesBtn').click();
     await tap(0.1, 0.33);
     await tap(0.55, 0.33);
+    await page.locator('#scanConfirmStartsBtn').click();
     await page.waitForFunction(() => window.boxesStarted);
     assert.equal(await page.locator('#cluesRotateBtn').isDisabled(), true);
     await page.locator('#scanCancelBtn').click();
@@ -243,6 +267,7 @@ const types = {
     await page.waitForFunction(() => document.getElementById('scanStatus').textContent.includes('first Across'));
     await tap(0.1, 0.33);
     await tap(0.55, 0.33);
+    await page.locator('#scanConfirmStartsBtn').click();
     await page.waitForFunction(() => document.getElementById('cancelExtractBtn').hidden === false);
     await page.locator('#scanCancelBtn').click();
     await page.waitForFunction(() => document.getElementById('scanStatus').textContent.includes('keeping the clues'));
@@ -297,6 +322,103 @@ const types = {
     assert.equal(parsed[0].text, 'First line continued (5)');
     console.log('PASS wrapped clues highlight their recognized lines');
 
+    const enumeration = await page.evaluate(async () => {
+      const lengths = gridClueLengths(3, 4, [
+        [false, false, false, false],
+        [false, false, true, false],
+        [false, true, false, false],
+      ]);
+      const cases = [
+        ['Example 1 5', 6], ['Example 15', 6], ['Example (1 5', 6],
+        ['Example 1,5)', 6], ['Example (1,5).', 6], ['Example 15', 15],
+        ['Example (3,12)', 15], ['Example 1 5', 7], ['Example 1,05', 6],
+        ['Example (3-4)', 7], ['Example 15', undefined], ['Example', 6],
+        ['2024 was the year 5', 5], ['Example (15)', 6], ['See 5', 5],
+        ['With 12', 12], ['See (5', 5],
+        ['menu(4', 4], ['depiction8)', 8], ['1640s(3,7,6', 16],
+        ['Example(6,10)', 16], ['Example(3-4)', 7], ['it7', 7],
+        ['election)3,4)', 7], ['audiences)(5)', 5],
+      ].map(([text, length]) => repairClueEnumeration(text, length));
+      window.getOcrEngine = async () => ({});
+      window.warpAndEnhanceQuad = async (canvas) => ({
+        canvas, splitLine: { top: { x: 50, y: 0 }, bottom: { x: 50, y: 100 } },
+        toSource: (point) => point,
+      });
+      window.deskewWarped = (canvas, splitLine) => ({ canvas, splitLine, toOriginal: (point) => point });
+      window.ocrWords = async (canvas, splitLine, progress, onWords) => {
+        const words = [
+          { text: '1', x0: 10, x1: 20, y0: 10, y1: 20 },
+          { text: 'Example 1 3', x0: 60, x1: 150, y0: 10, y1: 20 },
+          { text: '9', x0: 10, x1: 20, y0: 40, y1: 50 },
+          { text: 'Other 2', x0: 60, x1: 150, y0: 40, y1: 50 },
+        ];
+        onWords(words);
+        return words;
+      };
+      const partial = [];
+      const result = await recognizeClueBoxes(document.createElement('canvas'), [{ direction: 'across' }], null,
+        { across: ['1', '4'], down: [] }, {
+          slotLengths: lengths,
+          onClues: (clues) => partial.push(clues),
+        });
+      window.ocrWords = async () => [
+        { text: '1 Other 1 2', x0: 60, x1: 150, y0: 10, y1: 20 },
+      ];
+      const fallback = await recognizeClueBoxes(document.createElement('canvas'), [{ direction: 'down' }], null,
+        { across: [], down: ['1'] }, { slotLengths: lengths });
+      return { lengths, cases, partial, result, fallback };
+    });
+    assert.deepEqual(enumeration.lengths, { across: { 1: 4, 4: 2, 5: 2 }, down: { 1: 3, 2: 2, 3: 3 } });
+    assert.deepEqual(enumeration.cases, [
+      'Example (1,5)', 'Example (1,5)', 'Example (1,5)',
+      'Example (1,5)', 'Example (1,5).', 'Example (15)',
+      'Example (3,12)', 'Example 1 5', 'Example 1,05',
+      'Example (3-4)', 'Example 15', 'Example', '2024 was the year (5)',
+      'Example (15)', 'See 5', 'With 12', 'See (5)',
+      'menu (4)', 'depiction (8)', '1640s (3,7,6)',
+      'Example (6,10)', 'Example(3-4)', 'it7',
+      'election) (3,4)', 'audiences) (5)',
+    ]);
+    assert.deepEqual(enumeration.result.across, { 1: 'Example (1,3)', 4: 'Other (2)' });
+    assert.deepEqual(enumeration.partial[0], enumeration.result);
+    assert.deepEqual(enumeration.fallback.down, { 1: 'Other (1,2)' });
+    console.log('PASS grid slot lengths and OCR enumeration recovery');
+
+    const leadingBlanks = await page.evaluate(async () => {
+      window.ocrWords = async (canvas, splitLine, progress, onWords) => {
+        const words = [
+          { text: '1', x0: 10, x1: 20, y0: 10, y1: 20 },
+          { text: 'can come from grapes (6)', x0: 60, x1: 200, y0: 10, y1: 20 },
+          { text: '2', x0: 10, x1: 20, y0: 40, y1: 50 },
+          { text: '_____ is already present (4)', x0: 60, x1: 200, y0: 40, y1: 50 },
+          { text: '3', x0: 10, x1: 20, y0: 70, y1: 80 },
+          { text: 'Uppercase clue (5)', x0: 60, x1: 200, y0: 70, y1: 80 },
+          { text: '4', x0: 10, x1: 20, y0: 100, y1: 110 },
+          { text: 'élan (4)', x0: 60, x1: 200, y0: 100, y1: 110 },
+        ];
+        onWords(words);
+        onWords(words);
+        return words;
+      };
+      const partial = [];
+      const result = await recognizeClueBoxes(document.createElement('canvas'), [{ direction: 'across' }], null,
+        null, { onClues: (clues) => partial.push(clues) });
+      window.ocrWords = async () => [
+        { text: '1 water in the Lake District (5)', x0: 60, x1: 200, y0: 10, y1: 20 },
+      ];
+      const fallback = await recognizeClueBoxes(document.createElement('canvas'), [{ direction: 'down' }], null);
+      return { result, partial, fallback };
+    });
+    assert.deepEqual(leadingBlanks.result.across, {
+      1: '_____ can come from grapes (6)',
+      2: '_____ is already present (4)',
+      3: 'Uppercase clue (5)',
+      4: '_____ élan (4)',
+    });
+    assert.deepEqual(leadingBlanks.partial, [leadingBlanks.result, leadingBlanks.result, leadingBlanks.result]);
+    assert.deepEqual(leadingBlanks.fallback.down, { 1: '_____ water in the Lake District (5)' });
+    console.log('PASS lowercase clue starts receive a missing-word blank');
+
     if (process.argv.includes('--real')) {
       await page.goto(`http://127.0.0.1:${server.address().port}/`);
       const photos = path.join(process.env.USERPROFILE, 'Pictures', 'xword');
@@ -308,6 +430,7 @@ const types = {
         null, { timeout: 60000 });
       await tap(231 / 1200, 391 / 1200);
       await tap(675 / 1200, 397 / 1200);
+      await page.locator('#scanConfirmStartsBtn').click();
       await page.waitForFunction(() => clueMarks.length > 0, null, { timeout: 180000 });
       assert.notEqual(await page.locator('#scanActionBtn').textContent(), 'Use these clues');
       await page.waitForFunction(() => document.getElementById('scanActionBtn').textContent === 'Use these clues',

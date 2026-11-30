@@ -256,6 +256,29 @@ function repairClueNumbers(clues, expected) {
   });
 }
 
+function repairClueEnumeration(text, slotLength) {
+  if (!Number.isInteger(slotLength) || slotLength < 1) return text;
+  let match = text.match(/(^|\s)(\(?\s*\d+(?:[\s,]+\d+)*\s*\)?)([.,]?)\s*$/);
+  if (!match) {
+    const attached = text.match(/(\(\s*\d+(?:[\s,]+\d+)*\s*\)?|\d+(?:[\s,]+\d+)*\s*\))([.,]?)\s*$/);
+    if (!attached || !/[a-z)]/i.test(text[attached.index - 1] || '')) return text;
+    match = [attached[0], ' ', attached[1], attached[2]];
+    match.index = attached.index;
+  }
+  const prefix = text.slice(0, match.index);
+  if (!match[2].trimStart().startsWith('(') && /\b(?:see|with|and)\s*$/i.test(prefix)) return text;
+  const groups = match[2].match(/\d+/g);
+  let numbers = groups.map(Number);
+  const sum = (values) => values.reduce((total, value) => total + value, 0);
+  const complete = /^\(\s*\d+(?:\s*,\s*\d+)*\s*\)$/.test(match[2].trim());
+  if (!complete && groups.length === 1 && sum(numbers) !== slotLength) {
+    numbers = groups[0].split('').map(Number);
+  }
+  if (groups.some((group) => group.startsWith('0')) ||
+      numbers.some((number) => number < 1) || sum(numbers) !== slotLength) return text;
+  return prefix + match[1] + `(${numbers.join(',')})` + match[3];
+}
+
 // Straightened box images and where each scanned clue sits in them, so the
 // review step can show the area where a missing clue should be.
 let lastClueScan = { across: [], down: [] };
@@ -518,7 +541,7 @@ function deskewWarped(canvas, splitLine) {
 // `options.onClues(result, marks)` reports parsed text and source-photo
 // positions for clues with identifiable number boxes.
 async function recognizeClueBoxes(sourceCanvas, boxes, onProgress, expected = null, options = {}) {
-  const { signal, onClues } = options;
+  const { signal, onClues, slotLengths } = options;
   const acrossText = {};
   const downText = {};
   const marksByBox = boxes.map(() => []);
@@ -529,7 +552,12 @@ async function recognizeClueBoxes(sourceCanvas, boxes, onProgress, expected = nu
     let clues = parseClueWords(words, splitLine);
     // Nothing found left of the divider — fall back to matching numbers in the plain text.
     if (!clues.length) clues = parseClueLines(wordsToText(words));
-    return repairClueNumbers(clues, expected && expected[direction]);
+    return repairClueNumbers(clues, expected && expected[direction]).map((clue) => ({
+      ...clue,
+      text: repairClueEnumeration(
+        /^\p{Ll}/u.test(clue.text) ? `_____ ${clue.text}` : clue.text,
+        slotLengths && slotLengths[direction] && slotLengths[direction][clue.number]),
+    }));
   };
   const scan = { across: [], down: [] };
   lastClueScan = scan;

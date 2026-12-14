@@ -1,7 +1,7 @@
 /* global ort, whenCvReady */
 // PP-OCR (PaddleOCR) text detection + recognition running fully offline in the
-// browser via onnxruntime-web (WASM). Detection is PP-OCRv4 mobile (DB);
-// recognition is the PP-OCRv3 English CTC model.
+// browser via onnxruntime-web (WASM). Detection is PP-OCRv5 mobile (DB);
+// recognition is the PP-OCRv5 English mobile CTC model.
 
 const OCR_DIR = 'lib/ocr/';
 const DET_MAX_SIDE = 2560;

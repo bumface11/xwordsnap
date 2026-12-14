@@ -30,11 +30,11 @@ for (const [src, dest] of files) {
 
 // PP-OCR models (ONNX, from RapidOCR / PaddleOCR) aren't on npm — fetch them
 // once and cache them in lib/ocr/.
-const HF = 'https://huggingface.co/SWHL/RapidOCR/resolve/main/';
+const MS = 'https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv5/';
 const models = [
-  [HF + 'PP-OCRv4/ch_PP-OCRv4_det_infer.onnx', 'det.onnx'],
-  [HF + 'PP-OCRv3/en_PP-OCRv3_rec_infer.onnx', 'rec.onnx'],
-  ['https://raw.githubusercontent.com/PaddlePaddle/PaddleOCR/release/2.7/ppocr/utils/en_dict.txt', 'dict.txt'],
+  [MS + 'det/ch_PP-OCRv5_det_mobile.onnx', 'det.onnx'],
+  [MS + 'rec/en_PP-OCRv5_rec_mobile.onnx', 'rec.onnx'],
+  ['https://raw.githubusercontent.com/PaddlePaddle/PaddleOCR/main/ppocr/utils/dict/ppocrv5_en_dict.txt', 'dict.txt'],
 ];
 const ocrDir = path.join(libDir, 'ocr');
 fs.mkdirSync(ocrDir, { recursive: true });
